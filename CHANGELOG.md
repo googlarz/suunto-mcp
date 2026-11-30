@@ -2,6 +2,20 @@
 
 Versions on npm: 0.14.1, 0.14.4, 0.15.1 and later. The tags v0.14.0, v0.14.2, v0.14.3, v0.14.5 and v0.15.0 exist on GitHub but were never published to npm. Pre-0.15.1 notes are in the GitHub Releases.
 
+## 1.4.0
+Released 2026-11-30. Replacing a day's workout on the watch in one call. Names, schemas and output fields change only additively (new optional inputs, new output keys, one new local file, new environment variables), but one **default behaviour changes**: see `compare_workout_to_plan` and `draft_session_log` below.
+
+- **Fixed: the id of a pushed guide was not read.** Suunto answers with the id under `payload`; push results now also carry it as `id`, and the post-push check matches on it instead of the title.
+- **`push_strength_guide` `replaceDate`** (default false): replaces only strength guides this server recorded sending for that date: overwrites the newest (or `guideId`) and permanently deletes the others, only after the guide list shows the new content and only those unchanged since they were first listed. Returns `overwritten`, `replaced` and `leftAlone` with reasons (runs, interval and workout guides, unrecorded or changed guides, other owners, unclear or several dates, undated). A failed push deletes nothing. No annotation changed: the tool was already marked destructive and not idempotent.
+- **Text to forward**: `push_strength_guide` returns `shareText`, with the names and details as sent to the watch. New optional per-exercise `alt`: shown there only, never sent to the watch.
+- **Record of sent guides** (`~/.suunto-mcp/sent-guides.json`, `SUUNTO_SENT_GUIDES_PATH`), written by `push_strength_guide`, `push_week_plan` and `resolve_approval`; a failed write does not fail the push (`localRecord`, or a note). `list_guides` adds `sentExercises` and `sentAt`; `get_data_overview` lists the file.
+- **Changed default behaviour** (not purely additive): `compare_workout_to_plan` and `draft_session_log` called without `plan` now check against the recorded version of the guide that fits the lap labels, so the same call as before can return plan deviations (and each exercise a `plan` index) that it did not before. The new key `storedPlan` says whether a version was used and why not. Pass `plan` to choose the plan yourself.
+- **Fixed: a date-only `to` dropped that whole day.** In `list_workouts` (and the `list-workouts` CLI command) `to: "2026-11-30"` meant UTC midnight at the start of the 30th. A date alone in `from` / `to` / `since` / `until` now means that whole day in each workout's local date. Full timestamps behave as before.
+- **`list_workouts` items gain `sport` and `localStartTime`.** Names come from Suunto's published activity ID list; an unknown id gets no `sport`.
+- **New optional `compact` input** of `list_workouts` for short items; the default keeps every field.
+- **New opt-in `SUUNTO_CORE_TOOLS=1`**: `tools/list` returns 31 core tools; all others stay callable by name.
+- **Warnings for probable misuse.** Unknown parameters are still accepted, and now named (with a suggestion) in an extra `Warning:` text block after the result. A start after the end in `list_workouts` or `get_daily_activity_statistics` is warned about the same way.
+
 ## 1.3.1
 Released 2026-11-23. A patch release: smaller tool descriptions and a shorter README. No behaviour change, and the 1.x contract is untouched (names, input schemas, annotations and output fields are the same; the contract fixtures did not change).
 

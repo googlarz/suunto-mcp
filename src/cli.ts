@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import { loadConfig, assertCredentials } from "./config.js";
 import { SuuntoClient } from "./api.js";
+import { workoutWindow } from "./workout-list.js";
 import { parseFit, summarizeFit } from "./fit.js";
 import { LAP_EXTENSIONS, shapeLaps } from "./laps.js";
 import { buildSnapshot, buildSnapshotRange } from "./snapshot.js";
@@ -195,8 +196,7 @@ export async function runCli(argv: string[]) {
           },
         });
         out(await suunto.listWorkouts({
-          since: values.since ? Date.parse(values.since) : undefined,
-          until: values.until ? Date.parse(values.until) : undefined,
+          ...workoutWindow(values.since, values.until),
           limit: values.limit ? Number(values.limit) : 25,
         }));
         break;

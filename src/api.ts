@@ -101,11 +101,11 @@ function workoutPath(workoutKey: string): string {
 // number of upload_route calls at once. Guide pushes and workout uploads get
 // the same treatment (each its own queue, SUUNTO_WRITE_GAP_MS apart): a weekly
 // review pushes several guides at once, and they had the same exposure.
-const envMs = (name: string, fallback: number) => {
+export const envMs = (name: string, fallback: number) => {
   const n = Number(process.env[name]);
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 };
-const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // Runs the calls given to it one at a time, process-wide and in call order,
 // each starting at least `gapEnv` ms (read per call) after the previous one
@@ -151,7 +151,7 @@ export interface WriteCheck {
 
 // The Guide list's wrapper is not documented here: accept a bare array or one
 // under items/payload.
-function guideRows(list: any): any[] {
+export function guideRows(list: any): any[] {
   if (Array.isArray(list)) return list;
   if (Array.isArray(list?.items)) return list.items;
   if (Array.isArray(list?.payload)) return list.payload;
@@ -223,7 +223,8 @@ export class SuuntoClient {
 
   // ---------- Workouts (v3) ----------
 
-  async listWorkouts(opts: { since?: number; until?: number; limit?: number } = {}) {
+  // `keep` drops rows before they count toward `limit` (date-only ranges fetch a wider window than they return).
+  async listWorkouts(opts: { since?: number; until?: number; limit?: number; keep?: (workout: any) => boolean } = {}) {
     const limit = opts.limit ?? 25;
     const PAGE = 50;
     const collected: any[] = [];
@@ -231,7 +232,7 @@ export class SuuntoClient {
 
     while (collected.length < limit) {
       const remaining = limit - collected.length;
-      const pageSize = Math.min(PAGE, remaining);
+      const pageSize = opts.keep ? PAGE : Math.min(PAGE, remaining);
       const q = new URLSearchParams({ "filter-by-modification-time": "false" });
       if (opts.since !== undefined) q.set("since", String(opts.since));
       if (opts.until !== undefined) q.set("until", String(opts.until));
@@ -245,7 +246,7 @@ export class SuuntoClient {
 
       for (const w of items) {
         if (collected.length >= limit) break;
-        collected.push(w);
+        if (!opts.keep || opts.keep(w)) collected.push(w);
       }
 
       if (items.length < pageSize) break;
@@ -585,8 +586,11 @@ export class SuuntoClient {
   // updated); by name only when there is no id at all.
   async pushGuideVerified(zip: Buffer, name: string, guideId?: string): Promise<{ data: any; check: WriteCheck }> {
     const startedAt = Date.now();
-    const data = await guidePushQueue(() => (guideId ? this.updateGuide(guideId, zip) : this.createGuide(zip)));
-    const id = data?.id ?? guideId;
+    const response = await guidePushQueue(() => (guideId ? this.updateGuide(guideId, zip) : this.createGuide(zip)));
+    // The live API answers { error, payload: { id } } (seen 2026-11-30); callers read data.id.
+    const returned = response?.id ?? response?.payload?.id;
+    const data = returned === undefined ? response : { ...response, id: returned };
+    const id = returned ?? guideId;
     // Weekly plans reuse titles ("UPPER", "FRIDAY"), so an old guide of the same
     // name must not count: the listed row has to have been modified by this push.
     // modificationTime is epoch ms (live list, 2026-10-29); 5 min covers clock skew.

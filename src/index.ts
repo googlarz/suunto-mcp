@@ -24,17 +24,18 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { readFileSync } from "node:fs";
 import { loadConfig, assertCredentials } from "./config.js";
-import { SuuntoClient, localDate } from "./api.js";
-import { adjustQueuePayload, adjustStrengthGuide, planWeek } from "./week-plan.js";
+import { SuuntoClient, localDate, workoutDate } from "./api.js";
+import { adjustQueuePayload, adjustStrengthGuide, planWeek, type WeekPlanDeps } from "./week-plan.js";
 import { parseFit, summarizeFit } from "./fit.js";
 import { RESOURCES, readResource } from "./resources.js";
 import { PROMPTS, getPrompt } from "./prompts.js";
-import { buildGuideZip, buildIntervalGuideZip, buildStrengthGuideZip } from "./guide-zip.js";
+import { buildGuideZip, buildIntervalGuideZip } from "./guide-zip.js";
 import { generateDigest } from "./daily-digest.js";
 import { validateAgainstSchema } from "./schema-validate.js";
-import { TOOL_META } from "./tool-meta.js";
+import { TOOL_META, CORE_TOOLS } from "./tool-meta.js";
+import { workoutWindow, shapeWorkoutList } from "./workout-list.js";
+import { argumentWarnings } from "./misuse.js";
 import { LAP_EXTENSIONS, shapeLaps } from "./laps.js";
-import { compareWorkout } from "./compare.js";
 import { buildRestProfile } from "./rest-profile.js";
 import { buildSnapshot, buildSnapshotRange } from "./snapshot.js";
 import { buildTrainingLoad, forecastTrainingLoad } from "./training-load.js";
@@ -58,6 +59,8 @@ import { RULES as PROPOSE_RULES, proposeNextWeek } from "./propose-week.js";
 import { simulatePlan } from "./simulate-plan.js";
 import { fileApprovalStore, listApprovals, memoryApprovalStore, queueAdjustment, resolveApproval, STATUS_FILTERS as APPROVAL_STATUSES } from "./approvals.js";
 import { dataOverview } from "./data-overview.js";
+import { annotateGuideList, compareWithStored, fileSentGuideStore, memorySentGuideStore, recordSentGuide } from "./sent-guides.js";
+import { pushStrengthGuide } from "./push-strength.js";
 import { aliased, requiredAliased } from "./aliases.js";
 
 const cfg = loadConfig();
@@ -78,6 +81,8 @@ const predictionStore = demo ? memoryPredictionStore() : filePredictionStore();
 const experimentStore = demo ? memoryExperimentStore() : fileExperimentStore();
 // The approval queue (queue_adjustment / list_approvals / resolve_approval): in memory in demo mode, and the push path is never called there.
 const approvalStore = demo ? memoryApprovalStore() : fileApprovalStore();
+// What was sent to the watch (list_guides, compare_workout_to_plan, draft_session_log read it): in memory in demo mode.
+const sentGuideStore = demo ? memorySentGuideStore() : fileSentGuideStore();
 if (demo) await seedDemoState(predictionStore, experimentStore);
 // Not read-only (they can write local state) but they never change anything at Suunto, so demo mode runs them on the
 // in-memory stores instead of answering with the generic "nothing was written" note.
@@ -99,6 +104,13 @@ const pkgVersion: string = JSON.parse(
 function ensureReady() {
   if (!demo) assertCredentials(cfg);
 }
+
+// The push of push_week_plan and resolve_approval: a new guide, then the local record of what was sent.
+const pushAndRecord: WeekPlanDeps["push"] = async (zip, title, plan) => {
+  const pushed = await suunto.pushGuideVerified(zip, title);
+  const record = await recordSentGuide(sentGuideStore, plan, pushed.data?.id);
+  return { ...pushed, ...(record.saved ? {} : { recordError: record.error }) };
+};
 
 // Far above any real route (a day-long track is well under 1 MB); keeps a mistaken path from reading a huge file.
 const MAX_GPX_BYTES = 10_000_000;
@@ -133,7 +145,7 @@ const toolDefs = [
   {
     name: "list_workouts",
     description:
-      "Recent Suunto workouts, newest first (auto-paginated up to limit). Per item: workoutKey, activityId (numeric, no sport name; get_workout_fit has session.sport), startTime (epoch ms), totalTime (s), distance/ascent/descent (m), energyConsumption (kcal), hrdata {avg, max} (max is the account's overall max HR; hrdata.workoutMaxHR is this workout's), summary/intensity extensions. Laps: get_workout_laps.",
+      "Recent Suunto workouts, newest first (auto-paginated up to limit). Per item: workoutKey, activityId, sport (name from Suunto's activity list; absent for an unknown id), startTime (epoch ms), localStartTime (ISO 8601 with the workout's offset), totalTime (s), distance/ascent/descent (m), energyConsumption (kcal), hrdata {avg, max} (max is the account's overall max HR; hrdata.workoutMaxHR is this workout's), summary/intensity extensions. Laps: get_workout_laps.",
     inputSchema: {
       type: "object",
       properties: {
@@ -141,7 +153,7 @@ const toolDefs = [
           type: "string",
           format: "date-time",
           examples: ["2026-04-01T00:00:00Z"],
-          description: "ISO 8601 lower bound on startTime (inclusive). Same as `from` (preferred); both given and different is an error.",
+          description: "ISO 8601 lower bound on startTime (inclusive); a date alone (YYYY-MM-DD) includes that whole local day. Same as `from` (preferred); both given and different is an error.",
         },
         from: {
           type: "string",
@@ -153,7 +165,7 @@ const toolDefs = [
           type: "string",
           format: "date-time",
           examples: ["2026-04-30T23:59:59Z"],
-          description: "ISO 8601 upper bound on startTime (inclusive). Same as `to` (preferred); both given and different is an error.",
+          description: "ISO 8601 upper bound on startTime (inclusive); a date alone (YYYY-MM-DD) includes that whole local day. Same as `to` (preferred); both given and different is an error.",
         },
         to: {
           type: "string",
@@ -167,6 +179,11 @@ const toolDefs = [
           maximum: 1000,
           default: 25,
           description: "1-1000 (default 25).",
+        },
+        compact: {
+          type: "boolean",
+          default: false,
+          description: "Short items: keys, sport, times, totals, hrdata {avg, workoutMaxHR} and tss; no extensions.",
         },
       },
     },
@@ -368,7 +385,7 @@ const toolDefs = [
   {
     name: "compare_workout_to_plan",
     description:
-      "Compares one guided gym session with its plan: maps the manual laps (as in get_workout_laps) to exercises, sets and rests and reports planned vs actual. Works for push_strength_guide and push_workout_guide sessions. The plan is read from the lap labels; pass the pushed exercises as `plan` to also check against them. baselineHr is the HR of lap 1 (the first prep), not resting HR. Result: status (ok | no-laps | no-guide-labels | unknown-label-format), reliable, note, checks, exercises (prep, sets, rests rows; columns in `cols`), deviations [{ code, basis, ex, plan, laps, detail }] (e.g. missing-set, extra-set, rest-short, ended-early, order-differs, missing-exercise). A rest row's peak is the rest lap's max HR and end its min HR (optical HR lags 20-30 s). reliable is false when checks has anything but no-heart-rate or the laps break the guide's step order; the mapping is then best effort and note says why. With restMode countdown a rest lap lasts exactly its target, so extra rest is not measurable.",
+      "Compares one guided gym session with its plan: maps the manual laps (as in get_workout_laps) to exercises, sets and rests and reports planned vs actual. Works for push_strength_guide and push_workout_guide sessions. The plan is read from the lap labels; pass the pushed exercises as `plan` to also check against them. Without `plan`, the strength guide version this server recorded as sent that fits the lap labels is used; storedPlan {used, sentAt, note} says which and why not. baselineHr is the HR of lap 1 (the first prep), not resting HR. Result: status (ok | no-laps | no-guide-labels | unknown-label-format), reliable, note, checks, exercises (prep, sets, rests rows; columns in `cols`), deviations [{ code, basis, ex, plan, laps, detail }] (e.g. missing-set, extra-set, rest-short, ended-early, order-differs, missing-exercise). A rest row's peak is the rest lap's max HR and end its min HR (optical HR lags 20-30 s). reliable is false when checks has anything but no-heart-rate or the laps break the guide's step order; the mapping is then best effort and note says why. With restMode countdown a rest lap lasts exactly its target, so extra rest is not measurable.",
     inputSchema: {
       type: "object",
       properties: {
@@ -890,7 +907,7 @@ const toolDefs = [
   {
     name: "push_strength_guide",
     description:
-      "Pushes a resistance-training guide to the user's Suunto account via the SuuntoPlus Guide Cloud API: the tool for gym sessions. Per exercise a self-paced prep step (a lap press starts it); with lapGranularity 'perSet' (default) each set is a step ended by a lap press, with a rest step between sets (restMode 'countdown' auto-advances after restSec; 'stopwatch' waits for a lap press); 'perExercise' gives one step per exercise, no between-set rests. Text lines are cut to the watch's 40 characters by shortening the exercise name (weight/plates line capped at 36); lap labels carry the shortened name (compare_workout_to_plan matches by prefix). The guide ends with an extra 'Session complete' step, so a perSet session records 2 x (total sets) + 1 laps (get_workout_laps). Needs SUUNTO_APP_NAME to exactly match the app name registered on apizone.suunto.com. Without guideId a NEW guide is created on every call (list_guides / delete_guide tidy up); with guideId that guide is overwritten. No live push: it appears after the phone's next Suunto app sync. Returns Suunto's response (guide id) plus check { verified, note? }: verified:false means the guide was not found in the guide list after the push; say so instead of reporting success. Queued one at a time. Titles and popups on a real watch are not yet verified. Write operation.",
+      "Pushes a resistance-training guide to the user's Suunto account via the SuuntoPlus Guide Cloud API: the tool for gym sessions. Per exercise a self-paced prep step (a lap press starts it); with lapGranularity 'perSet' (default) each set is a step ended by a lap press, with a rest step between sets (restMode 'countdown' auto-advances after restSec; 'stopwatch' waits for a lap press); 'perExercise' gives one step per exercise, no between-set rests. Text lines are cut to the watch's 40 characters by shortening the exercise name (weight/plates line capped at 36); lap labels carry the shortened name (compare_workout_to_plan matches by prefix). The guide ends with an extra 'Session complete' step, so a perSet session records 2 x (total sets) + 1 laps (get_workout_laps). Needs SUUNTO_APP_NAME to exactly match the app name registered on apizone.suunto.com. Without guideId or replaceDate a NEW guide is created on every call (list_guides / delete_guide tidy up); with guideId that guide is overwritten. replaceDate: true replaces only strength guides this server recorded sending for that date: it overwrites the newest (or guideId) and, once the list shows the new content, permanently deletes the others; runs, intervals and unrecorded guides stay: see overwritten, replaced, leftAlone. Returns shareText (the session as sent to the watch plus each alt, ready to forward) and localRecord (saved false does not mean the push failed). No live push: it appears after the phone's next Suunto app sync. Returns Suunto's response (guide id) plus check { verified, note? }: verified:false means the guide was not found in the guide list after the push; say so instead of reporting success. Queued one at a time. Titles and popups on a real watch are not yet verified. Write operation.",
     inputSchema: {
       type: "object",
       properties: {
@@ -931,6 +948,7 @@ const toolDefs = [
                 maximum: 200,
                 description: "Optional HR (bpm, 41-200) to recover to: a gauge on this exercise's rests, visual only.",
               },
+              alt: { type: "string", minLength: 1, maxLength: 200, description: "Optional: one alternative exercise, only in shareText; never sent to the watch." },
             },
             required: ["name", "detail", "sets", "restSec"],
           },
@@ -951,6 +969,11 @@ const toolDefs = [
           type: "string",
           description: "Overwrites this existing guide instead of creating a new one.",
         },
+        replaceDate: {
+          type: "boolean",
+          default: false,
+          description: "Replace this date's strength workout: overwrite the one this server sent for that date and DELETE the other strength guides it sent for it.",
+        },
       },
       required: ["title", "date", "exercises"],
     },
@@ -958,7 +981,7 @@ const toolDefs = [
   {
     name: "list_guides",
     description:
-      "All SuuntoPlus Guides on the user's account (from the push_*_guide tools), newest first: id, name, description, owner, localDate, usage. Use the id with delete_guide or a push_*_guide's guideId.",
+      "All SuuntoPlus Guides on the user's account (from the push_*_guide tools), newest first: id, name, description, owner, localDate, usage. Strength guides this server sent also carry sentExercises and sentAt (local record). Use the id with delete_guide or a push_*_guide's guideId.",
     inputSchema: { type: "object", properties: {} },
   },
   {
@@ -1020,9 +1043,9 @@ const toolDefs = [
   },
 ];
 
-// The tools that take a strength guide spec reuse push_strength_guide's schema (minus guideId) instead of copying it.
+// The tools that take a strength guide spec reuse push_strength_guide's schema (minus guideId and replaceDate) instead of copying it.
 const strengthSpec: any = (() => {
-  const { guideId: _guideId, ...properties } = (toolDefs.find((t) => t.name === "push_strength_guide")!.inputSchema as any).properties;
+  const { guideId: _guideId, replaceDate: _replaceDate, ...properties } = (toolDefs.find((t) => t.name === "push_strength_guide")!.inputSchema as any).properties;
   return { type: "object", properties, required: ["title", "date", "exercises"] };
 })();
 // push_strength_guide's own input check, as the approval queue and push_week_plan use it
@@ -1345,7 +1368,7 @@ const specTools = [
   {
     name: "draft_session_log",
     description:
-      "ZERO-LOGGING DRAFT: proposes the log_session payload for a guided gym session so the user only confirms it. Give `workoutKey`, or `date` for the latest guided session of that day (exactly one). It reads the laps (compare_workout_to_plan's mapping; `plan` as there) and the FIT's HR quality, and builds per exercise sets x reps @ load from the guide's text. IMPORTANT: the watch records only the guide's PLANNED text, never reps and weights done, so every rep count and weight in the draft is an ASSUMPTION (assumed: true) the user must confirm or correct before anything is logged. Per-set guides: the set count is the number of set laps; per-exercise and workout guides: the plan's. It lists every deviation and what to ask (`confirm`). A distance or time after the x ('3x40m') is not taken as reps; a missing weight is left out, never guessed. It NEVER writes anything: after the user confirms or corrects the draft, call log_session with it and source: 'draft'. Downloads the ~550 KB FIT.",
+      "ZERO-LOGGING DRAFT: proposes the log_session payload for a guided gym session so the user only confirms it. Give `workoutKey`, or `date` for the latest guided session of that day (exactly one). It reads the laps (compare_workout_to_plan's mapping; `plan` as there) and the FIT's HR quality, and builds per exercise sets x reps @ load from the guide's text. Without `plan`, the recorded sent guide is used when it fits (storedPlan says). IMPORTANT: the watch records only the guide's PLANNED text, never reps and weights done, so every rep count and weight in the draft is an ASSUMPTION (assumed: true) the user must confirm or correct before anything is logged. Per-set guides: the set count is the number of set laps; per-exercise and workout guides: the plan's. It lists every deviation and what to ask (`confirm`). A distance or time after the x ('3x40m') is not taken as reps; a missing weight is left out, never guessed. It NEVER writes anything: after the user confirms or corrects the draft, call log_session with it and source: 'draft'. Downloads the ~550 KB FIT.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1473,7 +1496,7 @@ const specTools = [
   {
     name: "get_data_overview",
     description:
-      "Every local file the server keeps, in one look, with no Suunto call and no credentials: journal, plan, catch-up marker, prediction ledger, experiments, approval queue (path, status, version, size, mode, counts) and the cache, archive and reports folders. status: ok, missing, unreadable, damaged, foreign (not a suunto-mcp file of that kind), newer-version (refused, left untouched) or in-memory (demo). `modeWarning` flags a file not 0600 (or a folder not 0700). Nothing is modified, created or repaired.",
+      "Every local file the server keeps, in one look, with no Suunto call and no credentials: journal, plan, catch-up marker, prediction ledger, experiments, approval queue, sent guides (path, status, version, size, mode, counts) and the cache, archive and reports folders. status: ok, missing, unreadable, damaged, foreign (not a suunto-mcp file of that kind), newer-version (refused, left untouched) or in-memory (demo). `modeWarning` flags a file not 0600 (or a folder not 0700). Nothing is modified, created or repaired.",
     inputSchema: { type: "object", properties: {} },
   },
 ];
@@ -1490,13 +1513,32 @@ const tools = [...toolDefs, ...specTools].map((t) => {
 // only wastes tokens and invites failed calls.
 const LEGACY_TOOLS = new Set(["get_workout_samples", "export_workout_gpx", "list_subscriptions"]);
 const legacyEnabled = process.env.SUUNTO_ENABLE_LEGACY_TOOLS === "1";
+// Opt-in shorter tools/list for clients that struggle with many tools; calls are not restricted.
+const coreOnly = process.env.SUUNTO_CORE_TOOLS === "1";
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
-  tools: legacyEnabled ? tools : tools.filter((t) => !LEGACY_TOOLS.has(t.name)),
+  tools: tools.filter((t) => (legacyEnabled || !LEGACY_TOOLS.has(t.name)) && (!coreOnly || CORE_TOOLS.has(t.name))),
 }));
 
+// Warnings go in extra text blocks after the result, so the first block stays the same parseable output.
 server.setRequestHandler(CallToolRequestSchema, async (req) => {
   const { name, arguments: args = {} } = req.params;
+  const result = await callTool(name, args);
+  const tool = tools.find((t) => t.name === name);
+  const warnings = tool ? [...argumentWarnings(tool.inputSchema, args), ...rangeWarnings(name, args)] : [];
+  return { ...result, content: [...result.content, ...warnings.map((w) => ({ type: "text", text: `Warning: ${w}` }))] };
+});
+
+// Reversed ranges these two tools answer with an empty list or Suunto's own reply (the other range tools refuse them).
+function rangeWarnings(name: string, a: Record<string, unknown>): string[] {
+  if (name !== "list_workouts" && name !== "get_daily_activity_statistics") return [];
+  const from = a.from ?? a.since ?? a.startdate;
+  const to = a.to ?? a.until ?? a.enddate;
+  if (typeof from !== "string" || typeof to !== "string" || !workoutWindow(from, to).reversed) return [];
+  return [`the start of the range (${JSON.stringify(from)}) is after its end (${JSON.stringify(to)}), so an empty result does not mean there is no data. Swap them.`];
+}
+
+async function callTool(name: string, args: Record<string, unknown>) {
   const a = args as Record<string, any>;
 
   try {
@@ -1524,14 +1566,14 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       case "list_workouts": {
         const sinceRaw = aliased(a, "from", "since") as string | undefined;
         const untilRaw = aliased(a, "to", "until") as string | undefined;
-        const since = sinceRaw ? Date.parse(sinceRaw) : undefined;
-        const until = untilRaw ? Date.parse(untilRaw) : undefined;
+        const { since, until, keep } = workoutWindow(sinceRaw, untilRaw);
         const data = await suunto.listWorkouts({
           since,
           until,
+          keep,
           limit: a.limit ?? 25,
         });
-        return text(JSON.stringify(data));
+        return text(JSON.stringify(shapeWorkoutList(data, a.compact)));
       }
       case "get_workout": {
         const data = await suunto.getWorkout(a.workoutKey);
@@ -1614,7 +1656,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       case "resolve_approval": {
         // the one place a user's yes becomes a push: decision approve AND push: true, in the same call
         if (a.push === true && a.decision === "approve" && !demo) ensureReady();
-        return text(JSON.stringify(await resolveApproval(a, approvalStore, { demo, appName: cfg.appName, validate: validateGuide, push: (zip, title) => suunto.pushGuideVerified(zip, title) })));
+        return text(JSON.stringify(await resolveApproval(a, approvalStore, { demo, appName: cfg.appName, validate: validateGuide, push: pushAndRecord })));
       }
       case "get_data_overview":
         return text(
@@ -1628,6 +1670,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
                     predictions: (await predictionStore.load()) ?? undefined,
                     experiments: (await experimentStore.load()) ?? undefined,
                     approvals: (await approvalStore.load()) ?? undefined,
+                    "sent-guides": (await sentGuideStore.load()) ?? { guides: [] },
                   }
                 : undefined,
             ),
@@ -1636,13 +1679,13 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       case "simulate_plan":
         return text(JSON.stringify(await simulatePlan(suunto, a)));
       case "draft_session_log":
-        return text(JSON.stringify(await buildDraft(suunto, { workoutKey: a.workoutKey, date: a.date, plan: a.plan })));
+        return text(JSON.stringify(await buildDraft(suunto, { workoutKey: a.workoutKey, date: a.date, plan: a.plan }, { sentGuides: sentGuideStore })));
       case "push_week_plan": {
         const result = await planWeek(a.guides, {
           dryRun: a.dryRun !== false,
           appName: cfg.appName,
           validate: (g) => validateAgainstSchema(strengthSpec, g, "guide"),
-          push: (zip, title) => suunto.pushGuideVerified(zip, title),
+          push: pushAndRecord,
         });
         return text(JSON.stringify(result), !result.ok);
       }
@@ -1652,7 +1695,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       }
       case "compare_workout_to_plan": {
         const data = await suunto.getWorkoutWithExtensions(a.workoutKey, LAP_EXTENSIONS);
-        return text(JSON.stringify(compareWorkout(shapeLaps(data), a.plan)));
+        return text(JSON.stringify(await compareWithStored(shapeLaps(data), workoutDate((data as any)?.payload ?? data), a.plan, sentGuideStore)));
       }
       case "get_workout_rest_profile": {
         // one after the other: the laps call also rejects a malformed key before the FIT download
@@ -1792,30 +1835,10 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
             true,
           );
         }
-        const zip = buildStrengthGuideZip(
-          {
-            title: a.title,
-            date: a.date,
-            exercises: a.exercises,
-            restMode: a.restMode,
-            lapGranularity: a.lapGranularity,
-          },
-          cfg.appName,
-        );
-        const { data, check } = await suunto.pushGuideVerified(zip, a.title, a.guideId);
-        return text(
-          JSON.stringify({
-            ...data,
-            nextStep:
-              "It should appear on the watch after your phone's next normal Suunto app sync. If it doesn't, open the Suunto app > your watch > SuuntoPlus Guides and pin it manually.",
-            check,
-          }),
-        );
+        return text(JSON.stringify(await pushStrengthGuide(a, { client: suunto, appName: cfg.appName, store: sentGuideStore })));
       }
-      case "list_guides": {
-        const data = await suunto.listGuides();
-        return text(JSON.stringify(data));
-      }
+      case "list_guides":
+        return text(JSON.stringify(await annotateGuideList(await suunto.listGuides(), sentGuideStore)));
       case "delete_guide": {
         await suunto.deleteGuide(a.guideId);
         return text(JSON.stringify({ ok: true, deletedGuideId: a.guideId }));
@@ -1841,7 +1864,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
   } catch (err: any) {
     return text(`Error: ${err.message ?? String(err)}`, true);
   }
-});
+}
 
 // Every tool result passes through here, so this is the one place demo mode marks
 // its output (errors stay as they are: they carry no data).

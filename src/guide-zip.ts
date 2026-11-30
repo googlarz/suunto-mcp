@@ -445,6 +445,7 @@ export interface StrengthExercise {
   last?: string; // what was done last time, e.g. "3x8@60kg" — shown in a popup on the prep step (see exerciseHint)
   target?: string; // today's target, e.g. "3x8@62.5kg" — same popup
   plates?: string; // per-side plate breakdown for barbell exercises, e.g. "2x20+1x5/side" — shown on the prep screen INSTEAD of detail (that's the moment you're loading the bar, not mid-set). Omit for non-barbell exercises (dumbbell, machine, bodyweight, cable) — detail is shown there instead. The math is done by the caller, not this tool.
+  alt?: string; // one alternative exercise: only for the text handed back to the user, never sent to the watch
 }
 
 // Rest BETWEEN SETS only (before an exercise and between exercises is
@@ -486,14 +487,45 @@ function strengthTitle(exIndex: number, totalExercises: number, set?: number | "
 // exercise name); the other is capped at 36 so the name keeps 3+ chars, the
 // least compare.ts can still link to a plan entry.
 function twoLineText(line1: string, line2: string, cut: "first" | "second"): string {
+  return twoLines(line1, line2, cut).join("\n");
+}
+
+function twoLines(line1: string, line2: string, cut: "first" | "second"): [string, string] {
   const max = TEXT_WITH_SIBLING_FIELDS_MAX;
   const otherMax = max - 4;
   if (cut === "first") {
     const keep = truncate(line2, otherMax);
-    return `${truncate(line1, max - 1 - keep.length)}\n${keep}`;
+    return [truncate(line1, max - 1 - keep.length), keep];
   }
   const keep = truncate(line1, otherMax);
-  return `${keep}\n${truncate(line2, max - 1 - keep.length)}`;
+  return [keep, truncate(line2, max - 1 - keep.length)];
+}
+
+export interface SentExercise {
+  name: string; // as the set screens show it (and the lap labels carry it)
+  fullName?: string; // only when `name` was cut
+  detail: string;
+  plates?: string; // as the prep screen shows it
+  sets: number;
+  restSec?: number; // only when the guide has a rest step for this exercise
+  alt?: string; // never sent to the watch
+}
+
+// What buildStrengthGuideJson puts on the watch for each exercise: the same cuts, from the same function.
+export function strengthSentExercises(plan: StrengthPlan): SentExercise[] {
+  const perSet = (plan.lapGranularity ?? "perSet") === "perSet";
+  return plan.exercises.map((ex) => {
+    const [name, detail] = twoLines(ex.name, ex.detail, "first");
+    return {
+      name,
+      ...(name === ex.name ? {} : { fullName: ex.name }),
+      detail,
+      ...(ex.plates === undefined ? {} : { plates: twoLines(ex.plates, ex.name, "second")[0] }),
+      sets: ex.sets,
+      ...(perSet && ex.sets > 1 ? { restSec: ex.restSec } : {}),
+      ...(ex.alt === undefined ? {} : { alt: ex.alt }),
+    };
+  });
 }
 
 // Popup when a set starts. The last set of an exercise announces what comes
