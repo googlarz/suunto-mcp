@@ -151,7 +151,7 @@ export interface WriteCheck {
 
 // The Guide list's wrapper is not documented here: accept a bare array or one
 // under items/payload.
-function guideRows(list: any): any[] {
+export function guideRows(list: any): any[] {
   if (Array.isArray(list)) return list;
   if (Array.isArray(list?.items)) return list.items;
   if (Array.isArray(list?.payload)) return list.payload;

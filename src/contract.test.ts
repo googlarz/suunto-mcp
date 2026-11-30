@@ -279,6 +279,7 @@ async function withDemoServer<T>(fn: (rpc: (method: string, params?: unknown) =>
     FIXED_NOW: "2026-11-13T19:00:00Z", // a Friday, 20:00 in Berlin
     SUUNTO_CACHE_DIR: join(cwd, "cache"),
     SUUNTO_JOURNAL_PATH: join(cwd, "journal.json"),
+    SUUNTO_SENT_GUIDES_PATH: join(cwd, "sent-guides.json"),
     SUUNTO_PLAN_PATH: join(cwd, "plan.json"),
     SUUNTO_SEEN_PATH: join(cwd, "seen.json"),
     SUUNTO_ARCHIVE_DIR: join(cwd, "archive"),

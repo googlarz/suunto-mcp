@@ -10,6 +10,7 @@
       "deviations: always an empty list",
       "exercises[].plan: always null",
       "note: always null",
+      "storedPlan.sentAt: always null",
       "unattributed: always an empty list"
     ],
     "compare_workout_to_plan#with-plan": [
@@ -23,14 +24,16 @@
       "mapping.note: always null",
       "review[].issues: always an empty list",
       "review[].whyNotFilled: always an empty list",
-      "sessionIssues: always an empty list"
+      "sessionIssues: always an empty list",
+      "storedPlan.sentAt: always null"
     ],
     "draft_session_log#date": [
       "hrQuality.reasons: always an empty list",
       "mapping.note: always null",
       "review[].issues: always an empty list",
       "review[].whyNotFilled: always an empty list",
-      "sessionIssues: always an empty list"
+      "sessionIssues: always an empty list",
+      "storedPlan.sentAt: always null"
     ],
     "estimate_route_time": [
       "latestStart: always null",
@@ -444,6 +447,11 @@
       "reliable": "boolean",
       "restMode": "string",
       "status": "string",
+      "storedPlan": {
+        "note": "string",
+        "sentAt": "null",
+        "used": "boolean"
+      },
       "unattributed": [],
       "workoutKey": "string"
     },
@@ -575,6 +583,11 @@
       ],
       "sessionIssues": [],
       "status": "string",
+      "storedPlan": {
+        "note": "string",
+        "sentAt": "null",
+        "used": "boolean"
+      },
       "workoutKey": "string"
     },
     "draft_session_log#date": {
@@ -635,6 +648,11 @@
       ],
       "sessionIssues": [],
       "status": "string",
+      "storedPlan": {
+        "note": "string",
+        "sentAt": "null",
+        "used": "boolean"
+      },
       "workoutKey": "string"
     },
     "estimate_route_time": {
@@ -1339,6 +1357,7 @@
             ],
             "approvals": "number",
             "experiments": "number",
+            "guides": "number",
             "predictions": "number",
             "scored": "number",
             "unresolved": "number",

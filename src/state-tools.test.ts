@@ -25,6 +25,7 @@ async function withServer(demo: boolean, fn: (call: Call, dir: string) => Promis
     SUUNTO_PREDICTIONS_PATH: join(dir, "predictions.json"),
     SUUNTO_EXPERIMENTS_PATH: join(dir, "experiments.json"),
     SUUNTO_JOURNAL_PATH: join(dir, "journal.json"),
+    SUUNTO_SENT_GUIDES_PATH: join(dir, "sent-guides.json"),
     SUUNTO_CACHE_DIR: join(dir, "cache"),
     SUUNTO_PLAN_PATH: join(dir, "plan.json"),
     SUUNTO_SEEN_PATH: join(dir, "seen.json"),
@@ -102,6 +103,14 @@ test("demo: the prediction and experiment tools work on in-memory state and writ
     assert.equal(draft.isError, false, draft.text);
 
     assert.deepEqual(await exists(dir), [], "nothing was created in the folder the paths point into");
+  });
+});
+
+test("demo: push_strength_guide with replaceDate stays a no-op and records nothing", async () => {
+  await withServer(true, async (call, dir) => {
+    const r = await call("push_strength_guide", { title: "x", date: "2026-11-13", exercises: [{ name: "Squat", detail: "80kg 3x5", sets: 3, restSec: 90 }], replaceDate: true });
+    assert.match(r.text, /Demo mode: nothing was written/);
+    assert.deepEqual(await exists(dir), []);
   });
 });
 

@@ -10,7 +10,7 @@ import { localDate } from "./api.js";
 import { buildStrengthGuideZip, type StrengthPlan } from "./guide-zip.js";
 import { fileDocStore, memoryDocStore, serialQueue, type DocStore } from "./local-store.js";
 import { isValidCalendarDate } from "./schema-validate.js";
-import { planWeek, type WeekPlanResult } from "./week-plan.js";
+import { planWeek, type WeekPlanDeps, type WeekPlanResult } from "./week-plan.js";
 
 export const KINDS = ["adjusted_guide", "week_plan"] as const;
 export type Kind = (typeof KINDS)[number];
@@ -277,7 +277,7 @@ export interface PushDeps {
   demo: boolean; // demo mode: never calls the push path
   appName: string | undefined;
   validate: (guide: unknown) => string[];
-  push: (zip: Buffer, title: string) => Promise<{ data: any; check: unknown }>; // the existing push path (always a new guide)
+  push: WeekPlanDeps["push"]; // the existing push path (always a new guide)
   now?: Date;
 }
 
@@ -361,19 +361,22 @@ export function resolveApproval(args: unknown, store: ApprovalStore, deps: PushD
         if (errors.length) throw new Error(`the stored payload no longer passes push_strength_guide's validation: ${errors.join("; ")}`);
         const p = a.payload as unknown as StrengthPlan;
         const zip = buildStrengthGuideZip({ title: p.title, date: p.date, exercises: p.exercises, restMode: p.restMode, lapGranularity: p.lapGranularity }, deps.appName);
-        const { data, check } = await deps.push(zip, p.title);
+        const { data, check, recordError } = await deps.push(zip, p.title, p);
         pushed = true;
         pushResult = { id: data?.id ?? null, check };
         notes = ["Pushed. It should appear on the watch after the phone's next normal Suunto app sync."];
+        if (recordError) notes.push(`Pushed, but saving the local record of it failed: ${recordError}`);
       } else {
         const dryRun = args.dryRun !== false;
         const result: WeekPlanResult = await planWeek(a.payload.guides, { dryRun, appName: deps.appName, validate: deps.validate, push: deps.push });
         pushResult = result;
         if (dryRun) notes = ["Dry run only (the default): nothing was pushed. Call again with push: true and dryRun: false to push."];
         else {
+          const unrecorded = result.notes.filter((n) => n.includes("local record"));
           // even a partial push counts as a push: trying again would duplicate the days that went through
           pushed = (result.pushed?.length ?? 0) > 0 || result.ok;
           notes = result.ok ? ["Pushed one new guide per date."] : ["The push stopped at a failure (see pushResult: pushed, failed, notPushed). It is NOT retried automatically, since the days already pushed would be duplicated."];
+          notes.push(...unrecorded);
         }
       }
     }

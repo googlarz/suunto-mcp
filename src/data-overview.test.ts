@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dataOverview } from "./data-overview.js";
 
-const VARS = ["SUUNTO_JOURNAL_PATH", "SUUNTO_PLAN_PATH", "SUUNTO_SEEN_PATH", "SUUNTO_PREDICTIONS_PATH", "SUUNTO_EXPERIMENTS_PATH", "SUUNTO_APPROVALS_PATH", "SUUNTO_CACHE_DIR", "SUUNTO_ARCHIVE_DIR", "SUUNTO_REPORTS_DIR"];
-const NAMES: Record<string, string> = { SUUNTO_JOURNAL_PATH: "journal.json", SUUNTO_PLAN_PATH: "plan.json", SUUNTO_SEEN_PATH: "seen.json", SUUNTO_PREDICTIONS_PATH: "predictions.json", SUUNTO_EXPERIMENTS_PATH: "experiments.json", SUUNTO_APPROVALS_PATH: "approvals.json", SUUNTO_CACHE_DIR: "cache", SUUNTO_ARCHIVE_DIR: "archive", SUUNTO_REPORTS_DIR: "reports" };
+const VARS = ["SUUNTO_JOURNAL_PATH", "SUUNTO_PLAN_PATH", "SUUNTO_SEEN_PATH", "SUUNTO_PREDICTIONS_PATH", "SUUNTO_EXPERIMENTS_PATH", "SUUNTO_APPROVALS_PATH", "SUUNTO_SENT_GUIDES_PATH", "SUUNTO_CACHE_DIR", "SUUNTO_ARCHIVE_DIR", "SUUNTO_REPORTS_DIR"];
+const NAMES: Record<string, string> = { SUUNTO_JOURNAL_PATH: "journal.json", SUUNTO_PLAN_PATH: "plan.json", SUUNTO_SEEN_PATH: "seen.json", SUUNTO_PREDICTIONS_PATH: "predictions.json", SUUNTO_EXPERIMENTS_PATH: "experiments.json", SUUNTO_APPROVALS_PATH: "approvals.json", SUUNTO_SENT_GUIDES_PATH: "sent-guides.json", SUUNTO_CACHE_DIR: "cache", SUUNTO_ARCHIVE_DIR: "archive", SUUNTO_REPORTS_DIR: "reports" };
 
 async function withHome<T>(fn: (dir: string, at: (name: string) => string) => Promise<T>): Promise<T> {
   const dir = await mkdtemp(join(tmpdir(), "suunto-overview-"));
@@ -32,7 +32,7 @@ const dir = (o: Awaited<ReturnType<typeof dataOverview>>, name: string) => o.dir
 test("dataOverview: nothing there yet is 'missing' everywhere, creates nothing and warns about nothing", async () => {
   await withHome(async (home) => {
     const o = await dataOverview();
-    assert.deepEqual(o.files.map((f) => [f.name, f.status, f.exists]), ["journal", "plan", "seen", "predictions", "experiments", "approvals"].map((n) => [n, "missing", false]));
+    assert.deepEqual(o.files.map((f) => [f.name, f.status, f.exists]), ["journal", "plan", "seen", "predictions", "experiments", "approvals", "sent-guides"].map((n) => [n, "missing", false]));
     assert.deepEqual(o.directories.map((d) => [d.name, d.status]), [["cache", "missing"], ["archive", "missing"], ["reports", "missing"]]);
     assert.deepEqual([o.warnings, o.inMemory], [[], false]);
     assert.deepEqual(await readdir(home), [], "nothing created");
@@ -48,14 +48,16 @@ test("dataOverview: version, size, mode and counts of each file", async () => {
     await put(at("predictions.json"), { version: 1, predictions: [{ outcome: { result: "hit" } }, { outcome: { result: "miss" } }, { outcome: { result: "unresolvable" } }, { voided: { at: "x", reason: "y" } }, {}] });
     await put(at("experiments.json"), { version: 1, experiments: [{}] });
     await put(at("approvals.json"), { version: 1, approvals: [{ resolution: {} }, {}, {}] });
+    await put(at("sent-guides.json"), { version: 1, guides: [{}, {}] });
     const o = await dataOverview();
-    assert.deepEqual(o.files.map((f) => [f.name, f.status, f.version, f.mode, f.modeWarning]), ["journal", "plan", "seen", "predictions", "experiments", "approvals"].map((n) => [n, "ok", 1, "0600", null]));
+    assert.deepEqual(o.files.map((f) => [f.name, f.status, f.version, f.mode, f.modeWarning]), ["journal", "plan", "seen", "predictions", "experiments", "approvals", "sent-guides"].map((n) => [n, "ok", 1, "0600", null]));
     assert.deepEqual(file(o, "journal").counts, { entries: 2, draftMarks: 1 });
     assert.deepEqual(file(o, "plan").counts, { sessions: 3, phases: 1 });
     assert.deepEqual(file(o, "seen").counts, { workouts: 2 });
     assert.deepEqual(file(o, "predictions").counts, { predictions: 5, scored: 2, voided: 1 }, "unresolvable and unscored are not scored");
     assert.deepEqual(file(o, "experiments").counts, { experiments: 1 });
     assert.deepEqual(file(o, "approvals").counts, { approvals: 3, unresolved: 2 });
+    assert.deepEqual(file(o, "sent-guides").counts, { guides: 2 });
     assert.equal(file(o, "seen").sizeBytes, (await stat(at("seen.json"))).size);
     assert.deepEqual(o.warnings, []);
   });
@@ -107,7 +109,7 @@ test("dataOverview: unreadable, damaged, foreign and newer-version files are fla
     await mkdir(at("approvals.json")); // a folder where the file should be
     const before = await Promise.all(["journal.json", "plan.json", "seen.json", "predictions.json", "experiments.json"].map((n) => readFile(at(n), "utf8")));
     const o = await dataOverview();
-    assert.deepEqual(o.files.map((f) => [f.name, f.status]), [["journal", "damaged"], ["plan", "foreign"], ["seen", "newer-version"], ["predictions", "foreign"], ["experiments", "foreign"], ["approvals", "foreign"]]);
+    assert.deepEqual(o.files.map((f) => [f.name, f.status]), [["journal", "damaged"], ["plan", "foreign"], ["seen", "newer-version"], ["predictions", "foreign"], ["experiments", "foreign"], ["approvals", "foreign"], ["sent-guides", "missing"]]);
     assert.ok(o.files.every((f) => f.counts === null), "no counts from a file the server would refuse");
     assert.equal(file(o, "seen").version, 2);
     assert.match(file(o, "seen").error!, /version 2: this server reads and writes version 1 only/);
@@ -142,7 +144,7 @@ test("dataOverview: demo mode counts the in-memory stores and shows no path, not
     await put(at("plan.json"), { version: 1, plan: { sessions: [{}] } }); // must not be read
     const o = await dataOverview({ journal: { entries: { a: {} } }, plan: undefined, predictions: { predictions: [{ outcome: { result: "hit" } }] }, approvals: { approvals: [{}] } });
     assert.equal(o.inMemory, true);
-    assert.deepEqual(o.files.map((f) => [f.name, f.status, f.path]), [["journal", "in-memory", null], ["plan", "missing", null], ["seen", "missing", null], ["predictions", "in-memory", null], ["experiments", "missing", null], ["approvals", "in-memory", null]]);
+    assert.deepEqual(o.files.map((f) => [f.name, f.status, f.path]), [["journal", "in-memory", null], ["plan", "missing", null], ["seen", "missing", null], ["predictions", "in-memory", null], ["experiments", "missing", null], ["approvals", "in-memory", null], ["sent-guides", "missing", null]]);
     assert.deepEqual(file(o, "journal").counts, { entries: 1, draftMarks: 0 });
     assert.deepEqual(file(o, "predictions").counts, { predictions: 1, scored: 1, voided: 0 });
     assert.ok(o.directories.every((d) => d.status === "in-memory" && d.path === null));

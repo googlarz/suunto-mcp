@@ -13,10 +13,12 @@ import { assessHr } from "./hr-quality.js";
 import { MAX_EXERCISES, MAX_SETS } from "./journal.js";
 import { LAP_EXTENSIONS, shapeLaps } from "./laps.js";
 import { isValidCalendarDate } from "./schema-validate.js";
+import { compareWithStored, type ComparisonWithStored, type SentGuideStore } from "./sent-guides.js";
 
 type Client = Pick<SuuntoClient, "listWorkouts" | "getWorkoutWithExtensions" | "getWorkoutFit">;
 export interface DraftDeps {
   parse?: (bytes: Buffer) => Promise<ParsedFit>;
+  sentGuides?: SentGuideStore; // without a plan argument, the plan this server sent is used when it fits
 }
 
 const WORKOUT_KEY = /^[0-9a-f]{24}$/i;
@@ -59,8 +61,8 @@ export async function buildDraft(client: Client, opts: { workoutKey?: string; da
   const data: any = await client.getWorkoutWithExtensions(key, LAP_EXTENSIONS);
   const laps = shapeLaps(data);
   const date = workoutDate(data?.payload ?? data) || opts.date || null;
-  const cmp = compareWorkout(laps, opts.plan);
-  const head = { workoutKey: key, date, status: cmp.status, assumed: true as const };
+  const cmp: ComparisonWithStored = deps.sentGuides ? await compareWithStored(laps, date ?? "", opts.plan, deps.sentGuides) : compareWorkout(laps, opts.plan);
+  const head = { workoutKey: key, date, status: cmp.status, assumed: true as const, ...(cmp.storedPlan ? { storedPlan: cmp.storedPlan } : {}) };
   if (cmp.status !== "ok") {
     return { ...head, draft: null, review: [], sessionIssues: [], mapping: { format: cmp.format, complete: cmp.complete, reliable: cmp.reliable, note: cmp.note }, hrQuality: null, confirm: [], notes: [...notes, `${cmp.note} Nothing can be drafted: ask the user what they did and call log_session.`] };
   }

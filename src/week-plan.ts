@@ -88,7 +88,8 @@ export interface WeekPlanDeps {
   dryRun: boolean;
   appName: string | undefined;
   validate: (guide: unknown) => string[]; // the caller's schema check of one guide (push_strength_guide's inputSchema)
-  push: (zip: Buffer, title: string) => Promise<{ data: any; check: unknown }>; // the existing guide push path; always creates a new guide
+  // the existing guide push path; always creates a new guide. recordError: pushed, but the local record of it failed
+  push: (zip: Buffer, title: string, plan: StrengthPlan) => Promise<{ data: any; check: unknown; recordError?: string }>;
 }
 
 export interface WeekPlanResult {
@@ -137,8 +138,9 @@ export async function planWeek(guides: unknown, deps: WeekPlanDeps): Promise<Wee
   const notes = ["Pushing the same plan again creates new guides next to these (see list_guides / delete_guide), it does not replace them."];
   for (const [i, { plan, zip }] of built.entries()) {
     try {
-      const { data, check } = await deps.push(zip, plan.title);
+      const { data, check, recordError } = await deps.push(zip, plan.title, plan);
       pushed.push({ date: plan.date, title: plan.title, id: data?.id ?? null, check });
+      if (recordError) notes.push(`${plan.date} was pushed, but saving the local record of it failed: ${recordError}`);
     } catch (err: any) {
       return { dryRun: false, ok: false, pushed, failed: { date: plan.date, error: String(err?.message ?? err) }, notPushed: built.slice(i + 1).map((b) => b.plan.date), notes };
     }

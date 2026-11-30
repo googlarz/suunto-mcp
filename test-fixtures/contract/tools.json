@@ -19,6 +19,11 @@
             "exercises": {
               "items": {
                 "properties": {
+                  "alt": {
+                    "maxLength": 200,
+                    "minLength": 1,
+                    "type": "string"
+                  },
                   "detail": {
                     "minLength": 1,
                     "type": "string"
@@ -1464,6 +1469,11 @@
         "exercises": {
           "items": {
             "properties": {
+              "alt": {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
               "detail": {
                 "minLength": 1,
                 "type": "string"
@@ -1522,6 +1532,10 @@
           ],
           "type": "string"
         },
+        "replaceDate": {
+          "default": false,
+          "type": "boolean"
+        },
         "restMode": {
           "default": "countdown",
           "enum": [
@@ -1567,6 +1581,11 @@
               "exercises": {
                 "items": {
                   "properties": {
+                    "alt": {
+                      "maxLength": 200,
+                      "minLength": 1,
+                      "type": "string"
+                    },
                     "detail": {
                       "minLength": 1,
                       "type": "string"
@@ -1896,6 +1915,11 @@
                   "exercises": {
                     "items": {
                       "properties": {
+                        "alt": {
+                          "maxLength": 200,
+                          "minLength": 1,
+                          "type": "string"
+                        },
                         "detail": {
                           "minLength": 1,
                           "type": "string"

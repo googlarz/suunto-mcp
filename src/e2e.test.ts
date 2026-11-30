@@ -39,6 +39,7 @@ async function withStubbedEnv<T>(fn: (ctx: { cwd: string; env: Record<string, st
       // the history cache and the journal must never touch the real home directory
       SUUNTO_CACHE_DIR: join(cwd, "cache"),
       SUUNTO_JOURNAL_PATH: join(cwd, "journal.json"),
+      SUUNTO_SENT_GUIDES_PATH: join(cwd, "sent-guides.json"),
     };
     return await fn({ cwd, env });
   } finally {
@@ -137,11 +138,14 @@ test("e2e compare_workout_to_plan: without a plan the plan is read from the labe
     assert.equal(isError, false, text);
     const out = JSON.parse(text);
     const expected = fixture("clean-3ex.expected.json");
+    const { storedPlan, ...rest } = out;
+    assert.equal(storedPlan.used, false);
+    assert.match(storedPlan.note, /no stored plan/);
     assert.ok(out.exercises.every((e: any) => e.plan === null));
     assert.ok(out.deviations.every((d: any) => d.basis !== "plan"));
     expected.exercises.forEach((e: any) => (e.plan = null));
     expected.deviations = expected.deviations.filter((d: any) => d.basis !== "plan");
-    assert.deepEqual(out, expected);
+    assert.deepEqual(rest, expected);
   });
 });
 
@@ -670,6 +674,31 @@ test("e2e push_strength_guide: restTargetHr outside 41-200 is rejected by the sc
       }
       const ok = await call("push_strength_guide", ex(120));
       assert.equal(ok.isError, false, ok.text);
+    },
+    { SUUNTO_APP_NAME: "app" },
+  );
+});
+
+test("e2e push_strength_guide replaceDate: one guide stays for the date, its exercises are listed, push_week_plan is recorded too", async () => {
+  await withMcp(
+    async (call) => {
+      const [, base] = guidePushes[2];
+      const first = JSON.parse((await call("push_strength_guide", base)).text);
+      const second = JSON.parse((await call("push_strength_guide", base)).text);
+      const other = JSON.parse((await call("push_strength_guide", { ...base, date: "2026-10-30" })).text);
+      const replaced = await call("push_strength_guide", { ...base, title: "Gym C", replaceDate: true });
+      assert.equal(replaced.isError, false, replaced.text);
+      const out = JSON.parse(replaced.text);
+      assert.deepEqual(out.check, { verified: true });
+      assert.deepEqual([out.overwritten.id, ...out.replaced.map((g: any) => g.id)].sort(), [first.id, second.id].sort());
+      assert.deepEqual(out.leftAlone, []);
+      assert.deepEqual(out.localRecord, { saved: true });
+      assert.equal(out.shareText, "Gym C - 2026-10-29\n1. Squat: 80kg 3x5 (3 sets, rest 90 s)");
+      const week = await call("push_week_plan", { guides: [{ ...base, title: "Week", date: "2026-11-02" }], dryRun: false });
+      assert.equal(week.isError, false, week.text);
+      const list = JSON.parse((await call("list_guides")).text);
+      assert.deepEqual(list.map((g: any) => g.id).sort(), [out.overwritten.id, other.id, JSON.parse(week.text).pushed[0].id].sort());
+      assert.ok(list.every((g: any) => g.sentExercises[0].name === "Squat"));
     },
     { SUUNTO_APP_NAME: "app" },
   );

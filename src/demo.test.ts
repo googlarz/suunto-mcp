@@ -136,6 +136,7 @@ async function withDemo(fn: (call: Call, rpc: Rpc, fetchLog: () => Promise<strin
     FETCH_LOG: fetchLogPath,
     SUUNTO_CACHE_DIR: join(cwd, "cache"),
     SUUNTO_JOURNAL_PATH: join(cwd, "journal.json"),
+    SUUNTO_SENT_GUIDES_PATH: join(cwd, "sent-guides.json"),
     SUUNTO_PLAN_PATH: join(cwd, "plan.json"),
     SUUNTO_SEEN_PATH: join(cwd, "seen.json"),
     SUUNTO_ARCHIVE_DIR: join(cwd, "archive"),
@@ -802,7 +803,7 @@ test("e2e demo: get_data_overview shows the in-memory counts, no paths, and chan
     const o = await ok(call, "get_data_overview");
     assert.equal(o.inMemory, true);
     const by = Object.fromEntries(o.files.map((f: any) => [f.name, f]));
-    assert.deepEqual(Object.keys(by), ["journal", "plan", "seen", "predictions", "experiments", "approvals"]);
+    assert.deepEqual(Object.keys(by), ["journal", "plan", "seen", "predictions", "experiments", "approvals", "sent-guides"]);
     assert.ok(by.predictions.counts.predictions >= 30 && by.journal.counts.entries > 0, "the demo ledger and journal");
     assert.deepEqual([by.approvals.counts, by.approvals.status, by.approvals.path], [{ approvals: 1, unresolved: 1 }, "in-memory", null]);
     assert.equal(by.plan.status, "missing", "no plan stored yet");

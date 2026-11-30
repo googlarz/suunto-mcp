@@ -2,6 +2,14 @@
 
 Versions on npm: 0.14.1, 0.14.4, 0.15.1 and later. The tags v0.14.0, v0.14.2, v0.14.3, v0.14.5 and v0.15.0 exist on GitHub but were never published to npm. Pre-0.15.1 notes are in the GitHub Releases.
 
+## Unreleased
+Replacing a day's workout on the watch in one call. Additive within the 1.x contract: new optional inputs, new output keys, one new local file and one new environment variable.
+
+- **`push_strength_guide` `replaceDate`** (default false): overwrites this app's newest guide dated that day and, only after the push is verified, permanently deletes this app's other guides dated exactly that day (interval and workout guides too). Returns `overwritten`, `replaced` and `leftAlone` (guides of other owners, unclear or several dates, undated, or not deleted). A failed push deletes nothing. No annotation changed: the tool was already marked destructive and not idempotent.
+- **Text to forward**: `push_strength_guide` returns `shareText`, with the names and details as sent to the watch. New optional per-exercise `alt`: shown there only, never sent to the watch.
+- **Record of sent guides** (`~/.suunto-mcp/sent-guides.json`, `SUUNTO_SENT_GUIDES_PATH`), written by `push_strength_guide`, `push_week_plan` and `resolve_approval`; a failed write does not fail the push (`localRecord`, or a note). `list_guides` adds `sentExercises` and `sentAt`; `get_data_overview` lists the file.
+- `compare_workout_to_plan` and `draft_session_log`: without `plan`, they check against the recorded guide when it fits (new key `storedPlan`), so plan deviations can now appear in calls that passed no plan.
+
 ## 1.3.1
 Released 2026-11-23. A patch release: smaller tool descriptions and a shorter README. No behaviour change, and the 1.x contract is untouched (names, input schemas, annotations and output fields are the same; the contract fixtures did not change).
 

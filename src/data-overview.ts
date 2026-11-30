@@ -14,6 +14,7 @@ import { journalPath } from "./journal.js";
 import { planPath } from "./plan.js";
 import { predictionsPath } from "./predictions.js";
 import { reportsDir } from "./report.js";
+import { sentGuidesPath } from "./sent-guides.js";
 
 export type FileStatus = "ok" | "missing" | "unreadable" | "damaged" | "foreign" | "newer-version" | "in-memory";
 
@@ -39,6 +40,7 @@ export const FILES: FileSpec[] = [
   },
   { name: "experiments", path: experimentsPath, key: "experiments", counts: (d) => ({ experiments: len(d.experiments) }) },
   { name: "approvals", path: approvalsPath, key: "approvals", counts: (d) => ({ approvals: len(d.approvals), unresolved: (d.approvals as any[]).filter((a) => a?.resolution === undefined).length }) },
+  { name: "sent-guides", path: sentGuidesPath, key: "guides", counts: (d) => ({ guides: len(d.guides) }) },
 ];
 
 interface DirSpec {
@@ -121,6 +123,7 @@ export interface InMemory {
   predictions?: unknown;
   experiments?: unknown;
   approvals?: unknown;
+  "sent-guides"?: unknown;
 }
 
 // `memory`: demo mode's stores (documents as they would be written, without `version`); nothing is read from the disk then.

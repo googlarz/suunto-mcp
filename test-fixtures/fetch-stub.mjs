@@ -102,7 +102,8 @@ async function overlapped(kind) {
   inFlight[kind]--;
   return overlap;
 }
-const guides = new Map(); // id -> name, what /v2/guides/items lists
+const guides = new Map(); // id -> { name, owner, localDate }, what /v2/guides/items lists
+let guideCount = 0;
 const uploadPolls = new Map(); // uploadId -> status polls so far
 
 globalThis.fetch = async (input, init = {}) => {
@@ -112,15 +113,20 @@ globalThis.fetch = async (input, init = {}) => {
   if ((path === "/v2/guides/files" && init.method === "POST") || (/^\/v2\/guides\/files\/[^/]+$/.test(path) && init.method === "PUT")) {
     if (await overlapped("guide")) return res("General error", 500);
     // the zip is stored uncompressed and manifest.json comes first
-    const name = /"name":"([^"]*)"/.exec(new TextDecoder().decode(init.body))?.[1] ?? "";
-    const id = init.method === "PUT" ? path.split("/").pop() : `guide${guides.size}`;
-    guides.set(id, name);
+    const zip = new TextDecoder().decode(init.body);
+    const field = (key) => new RegExp(`"${key}":"([^"]*)"`).exec(zip)?.[1] ?? "";
+    const name = field("name");
+    const id = init.method === "PUT" ? path.split("/").pop() : `guide${guideCount++}`;
+    guides.set(id, { name, owner: field("owner"), localDate: field("localDate") });
     return res(process.env.STUB_GUIDE_NO_ID ? { name } : { id, name });
+  }
+  if (/^\/v2\/guides\/files\/[^/]+$/.test(path) && init.method === "DELETE") {
+    return guides.delete(path.split("/").pop()) ? res("") : res("not found", 404);
   }
   if (path === "/v2/guides/items") {
     // STUB_GUIDE_STALE: listed rows carry an old modificationTime, like a guide of that name pushed a week ago
     const modificationTime = process.env.STUB_GUIDE_STALE ? Date.now() - 7 * 864e5 : Date.now();
-    return res(process.env.STUB_GUIDE_LIST === "empty" ? [] : [...guides].map(([id, name]) => ({ id, name, modificationTime })));
+    return res(process.env.STUB_GUIDE_LIST === "empty" ? [] : [...guides].map(([id, guide]) => ({ id, ...guide, modificationTime })));
   }
   if (path === "/v2/upload" && init.method === "POST") {
     if (await overlapped("upload")) return res("General error", 500);
