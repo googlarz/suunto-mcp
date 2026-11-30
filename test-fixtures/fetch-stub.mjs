@@ -117,7 +117,7 @@ globalThis.fetch = async (input, init = {}) => {
     const field = (key) => new RegExp(`"${key}":"([^"]*)"`).exec(zip)?.[1] ?? "";
     const name = field("name");
     const id = init.method === "PUT" ? path.split("/").pop() : `guide${guideCount++}`;
-    guides.set(id, { name, owner: field("owner"), localDate: field("localDate") });
+    guides.set(id, { name, owner: field("owner"), localDate: field("localDate"), modificationTime: Date.now() });
     return res(process.env.STUB_GUIDE_NO_ID ? { name } : { id, name });
   }
   if (/^\/v2\/guides\/files\/[^/]+$/.test(path) && init.method === "DELETE") {
@@ -125,8 +125,8 @@ globalThis.fetch = async (input, init = {}) => {
   }
   if (path === "/v2/guides/items") {
     // STUB_GUIDE_STALE: listed rows carry an old modificationTime, like a guide of that name pushed a week ago
-    const modificationTime = process.env.STUB_GUIDE_STALE ? Date.now() - 7 * 864e5 : Date.now();
-    return res(process.env.STUB_GUIDE_LIST === "empty" ? [] : [...guides].map(([id, guide]) => ({ id, ...guide, modificationTime })));
+    const stale = process.env.STUB_GUIDE_STALE ? { modificationTime: Date.now() - 7 * 864e5 } : {};
+    return res(process.env.STUB_GUIDE_LIST === "empty" ? [] : [...guides].map(([id, guide]) => ({ id, ...guide, ...stale })));
   }
   if (path === "/v2/upload" && init.method === "POST") {
     if (await overlapped("upload")) return res("General error", 500);

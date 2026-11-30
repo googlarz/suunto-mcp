@@ -101,11 +101,11 @@ function workoutPath(workoutKey: string): string {
 // number of upload_route calls at once. Guide pushes and workout uploads get
 // the same treatment (each its own queue, SUUNTO_WRITE_GAP_MS apart): a weekly
 // review pushes several guides at once, and they had the same exposure.
-const envMs = (name: string, fallback: number) => {
+export const envMs = (name: string, fallback: number) => {
   const n = Number(process.env[name]);
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 };
-const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // Runs the calls given to it one at a time, process-wide and in call order,
 // each starting at least `gapEnv` ms (read per call) after the previous one

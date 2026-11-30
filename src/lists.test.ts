@@ -194,12 +194,13 @@ test("server: SUUNTO_CORE_TOOLS=1 lists the core set; other tools stay callable"
   await withServer({}, async (rpc) => {
     full = (await rpc("tools/list")).tools.map((t: any) => t.name);
   });
-  assert.equal(CORE_TOOLS.size, 18);
-  assert.ok(full.length > 18);
+  assert.equal(CORE_TOOLS.size, 31);
+  for (const name of ["set_plan", "get_plan", "propose_next_week", "push_week_plan", "queue_adjustment", "list_approvals", "resolve_approval", "forecast_training_load", "get_daily_activity", "list_sleep", "get_recovery", "get_daily_activity_statistics", "get_workout_fit"]) assert.ok(CORE_TOOLS.has(name), name);
+  assert.ok(full.length > 31);
   await withServer({ SUUNTO_CORE_TOOLS: "1" }, async (rpc) => {
     const listed = (await rpc("tools/list")).tools.map((t: any) => t.name);
     assert.deepEqual([...listed].sort(), [...CORE_TOOLS].sort());
-    assert.ok(!listed.includes("list_sleep"));
+    assert.ok(!listed.includes("list_routes"));
     const r = await rpc("tools/call", { name: "get_data_overview", arguments: {} });
     assert.notEqual(r.isError, true, r.content[0].text);
   });

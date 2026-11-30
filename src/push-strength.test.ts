@@ -2,11 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pushStrengthGuide, type GuideClient } from "./push-strength.js";
 import { buildStrengthGuideJson, buildStrengthGuideZip } from "./guide-zip.js";
-import { memorySentGuideStore, type SentGuideStore } from "./sent-guides.js";
+import { memorySentGuideStore, recordSentGuide, type SentGuideStore } from "./sent-guides.js";
 import { planWeek } from "./week-plan.js";
 import { memoryApprovalStore, queueAdjustment, resolveApproval } from "./approvals.js";
 
 const DATE = "2026-12-01";
+process.env.SUUNTO_WRITE_GAP_MS = "0"; // no pause between the looks at the guide list
 const PLAN = {
   title: "PUSH A",
   date: DATE,
@@ -22,7 +23,8 @@ interface Fake extends GuideClient {
   calls: string[];
   deleted: string[];
 }
-function fake(rows: any[] = [], o: { pushError?: string; verified?: boolean; deleteError?: string; listError?: string; noId?: boolean } = {}): Fake {
+function fake(rows: any[] = [], o: { pushError?: string; verified?: boolean; deleteError?: string; listError?: string; relistError?: string; lag?: boolean; during?: (rows: any[]) => void } = {}): Fake {
+  let clock = 1000;
   const f: Fake = {
     rows,
     calls: [],
@@ -30,12 +32,20 @@ function fake(rows: any[] = [], o: { pushError?: string; verified?: boolean; del
     async listGuides() {
       f.calls.push("list");
       if (o.listError) throw new Error(o.listError);
+      if (o.relistError && f.calls.filter((c) => c === "list").length > 1) throw new Error(o.relistError);
       return { error: null, payload: structuredClone(f.rows), metadata: {} };
     },
-    async pushGuideVerified(_zip, _name, guideId) {
+    async pushGuideVerified(_zip, name, guideId) {
       f.calls.push(`push ${guideId ?? "new"}`);
       if (o.pushError) throw new Error(o.pushError);
-      return { data: o.noId ? {} : { id: guideId ?? "fresh" }, check: { verified: o.verified !== false } };
+      const id = guideId ?? "fresh";
+      if (!o.lag) {
+        const there = f.rows.find((r) => r.id === id);
+        if (there) Object.assign(there, { name, localDate: DATE, modificationTime: ++clock });
+        else f.rows.push(row(id, { name, modificationTime: ++clock }));
+      }
+      o.during?.(f.rows);
+      return { data: { id }, check: { verified: o.verified !== false } };
     },
     async deleteGuide(id) {
       f.calls.push(`delete ${id}`);
@@ -45,8 +55,13 @@ function fake(rows: any[] = [], o: { pushError?: string; verified?: boolean; del
   };
   return f;
 }
-const run = (client: Fake, args: Record<string, unknown> = {}, store: SentGuideStore = memorySentGuideStore()) =>
-  pushStrengthGuide({ ...PLAN, ...args }, { client, appName: "app", store, now: new Date("2026-12-01T06:00:00Z") });
+// The local record as if this server had sent every one of these rows as a strength guide.
+async function recorded(rows: any[], store: SentGuideStore = memorySentGuideStore()) {
+  for (const r of rows) await recordSentGuide(store, { title: r.name, date: DATE, exercises: PLAN.exercises }, r.id, new Date(r.modificationTime));
+  return store;
+}
+const run = async (client: Fake, args: Record<string, unknown> = {}, store?: SentGuideStore) =>
+  pushStrengthGuide({ ...PLAN, ...args }, { client, appName: "app", store: store ?? (await recorded(client.rows)), now: new Date("2026-12-01T06:00:00Z") });
 
 test("without replaceDate: one push, no list, no delete, no replace fields", async () => {
   const c = fake([row("a")]);
@@ -61,7 +76,7 @@ test("without replaceDate: one push, no list, no delete, no replace fields", asy
 test("replaceDate: overwrites the newest own guide of the date, deletes the other duplicates after the push", async () => {
   const c = fake([row("a", { modificationTime: 1 }), row("b", { modificationTime: 3 }), row("c", { modificationTime: 2 }), row("other-day", { localDate: "2026-12-02" })]);
   const r: any = await run(c, { replaceDate: true });
-  assert.deepEqual(c.calls, ["list", "push b", "delete c", "delete a"]);
+  assert.deepEqual(c.calls, ["list", "push b", "list", "delete c", "delete a"]);
   assert.deepEqual(r.overwritten, { id: "b", name: "old b" });
   assert.deepEqual(r.replaced, [{ id: "c", name: "old c" }, { id: "a", name: "old a" }]);
   assert.deepEqual(r.leftAlone, [], "another day's guide is neither touched nor reported");
@@ -129,7 +144,7 @@ test("replaceDate: a delete that fails is reported, the others still go, and the
 test("replaceDate with guideId: that guide is overwritten and never deleted, the date's other own guides are", async () => {
   const c = fake([row("a", { modificationTime: 9 }), row("b")]);
   const r: any = await run(c, { replaceDate: true, guideId: "b" });
-  assert.deepEqual(c.calls, ["list", "push b", "delete a"]);
+  assert.deepEqual(c.calls, ["list", "push b", "list", "delete a"]);
   assert.deepEqual(r.overwritten, { id: "b", name: "old b" });
 });
 
@@ -143,8 +158,95 @@ test("replaceDate: the id Suunto answers with is never deleted", async () => {
 
 test("two replace calls at once run one after the other", async () => {
   const c = fake([row("a")]);
-  await Promise.all([run(c, { replaceDate: true }), run(c, { replaceDate: true })]);
+  const store = await recorded(c.rows); // one record, as one server has
+  await Promise.all([run(c, { replaceDate: true }, store), run(c, { replaceDate: true }, store)]);
   assert.deepEqual(c.calls, ["list", "push a", "list", "push a"]);
+});
+
+const ids = (list: any[]) => list.map((g: any) => g.id).sort();
+
+test("replaceDate touches only strength guides this server recorded for that date", async () => {
+  const rows = [
+    row("strength", { modificationTime: 2 }),
+    row("old-strength"),
+    row("run", { name: "6x800m intervals", modificationTime: 9 }), // newest, never recorded: an interval or workout guide
+    row("moved"),
+    row("renamed"),
+    row("touched", { modificationTime: Date.parse("2026-12-01T09:00:00Z") }),
+    row("now-interval", { description: "Interval session" }),
+    row("now-workout", { description: "3 exercises" }),
+    row("no-mtime", { modificationTime: undefined }),
+  ];
+  const store = await recorded(rows.filter((r) => !["run", "touched", "no-mtime"].includes(r.id)));
+  await recordSentGuide(store, { ...PLAN, title: "old moved", date: "2026-12-08" }, "moved", new Date(5)); // last recorded for another day
+  await recordSentGuide(store, { ...PLAN, title: "was called this" }, "renamed", new Date(5));
+  for (const id of ["touched", "no-mtime"]) await recordSentGuide(store, { ...PLAN, title: `old ${id}` }, id, new Date("2026-12-01T06:00:00Z"));
+  const c = fake(rows);
+  const r: any = await run(c, { replaceDate: true }, store);
+  assert.deepEqual(c.calls, ["list", "push strength", "list", "delete old-strength"]);
+  assert.deepEqual(ids(r.leftAlone), ["moved", "no-mtime", "now-interval", "now-workout", "renamed", "run", "touched"]);
+  assert.match(r.leftAlone.find((g: any) => g.id === "run").reason, /not recorded.*strength/);
+});
+
+test("replaceDate with only unrecorded guides creates a new guide and overwrites none", async () => {
+  const c = fake([row("run"), row("strength-elsewhere")]);
+  const r: any = await run(c, { replaceDate: true }, memorySentGuideStore());
+  assert.deepEqual(c.calls, ["list", "push new"]);
+  assert.deepEqual([r.overwritten, r.replaced, ids(r.leftAlone)], [null, [], ["run", "strength-elsewhere"]]);
+});
+
+test("replaceDate: an explicit unrecorded guideId is the overwrite target; other unrecorded guides stay", async () => {
+  const c = fake([row("named"), row("run")]);
+  const r: any = await run(c, { replaceDate: true, guideId: "named" }, memorySentGuideStore());
+  assert.deepEqual(c.calls, ["list", "push named"]);
+  assert.deepEqual([r.overwritten.id, ids(r.leftAlone)], ["named", ["run"]]);
+});
+
+test("replaceDate with an unreadable record deletes and overwrites nothing, and still pushes", async () => {
+  const c = fake([row("a")]);
+  const broken: SentGuideStore = { load: async () => { throw new Error("damaged record"); }, save: async () => assert.fail("never overwritten") };
+  const r: any = await run(c, { replaceDate: true }, broken);
+  assert.deepEqual(c.calls, ["list", "push new"]);
+  assert.match(r.leftAlone[0].reason, /damaged record/);
+  assert.equal(r.localRecord.saved, false);
+});
+
+test("replaceDate lists again before deleting and keeps whatever changed meanwhile", async () => {
+  const rows = ["target", "moved", "modified", "owner", "gone", "same"].map((id) => row(id, { modificationTime: id === "target" ? 9 : 1 }));
+  const c = fake(rows, {
+    during: (now) => {
+      Object.assign(now.find((r) => r.id === "moved"), { localDate: "2026-12-02" });
+      Object.assign(now.find((r) => r.id === "modified"), { modificationTime: 500 });
+      Object.assign(now.find((r) => r.id === "owner"), { owner: "someone-else" });
+      now.splice(now.findIndex((r) => r.id === "gone"), 1);
+    },
+  });
+  const r: any = await run(c, { replaceDate: true });
+  assert.deepEqual(c.deleted, ["same"]);
+  assert.deepEqual(ids(r.leftAlone), ["gone", "modified", "moved", "owner"]);
+});
+
+test("replaceDate: when the second look at the list fails, nothing is deleted", async () => {
+  const c = fake([row("a", { modificationTime: 9 }), row("b")], { relistError: "rate limit" });
+  const r: any = await run(c, { replaceDate: true });
+  assert.deepEqual(c.deleted, []);
+  assert.match(r.leftAlone[0].reason, /rate limit/);
+});
+
+test("replaceDate: verified on the id alone but the list does not show the new content: nothing is deleted", async () => {
+  // the overwritten guide had been modified moments before, so the push check passes on a list that lags
+  const stale: [string, (rows: any[]) => void][] = [
+    ["nothing changed", () => {}],
+    ["new time, old name", (rows) => Object.assign(rows.find((r) => r.id === "a"), { modificationTime: 500 })],
+    ["new name, old time", (rows) => Object.assign(rows.find((r) => r.id === "a"), { name: PLAN.title })],
+  ];
+  for (const [label, during] of stale) {
+    const c = fake([row("a", { modificationTime: 9 }), row("b")], { lag: true, during });
+    const r: any = await run(c, { replaceDate: true });
+    assert.deepEqual(c.deleted, [], label);
+    assert.deepEqual(ids(r.leftAlone), ["b"], label);
+    assert.match(r.leftAlone[0].reason, /does not show the new/, label);
+  }
 });
 
 test("shareText uses the names and details as the watch shows them, with alt only in the text", async () => {

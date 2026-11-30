@@ -6,7 +6,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { guideRows } from "./api.js";
-import { compareWorkout, norm, type Comparison, type PlanItem } from "./compare.js";
+import { compareWorkout, norm, type Comparison, type ExerciseResult, type PlanItem } from "./compare.js";
 import { strengthSentExercises, type SentExercise, type StrengthPlan } from "./guide-zip.js";
 import type { shapeLaps } from "./laps.js";
 import { fileDocStore, memoryDocStore, serialQueue, type DocStore } from "./local-store.js";
@@ -106,8 +106,29 @@ const latest = (guides: SentGuide[]): SentGuide | undefined => guides.reduce<Sen
 // Clock difference allowed between this machine and Suunto's modificationTime (as in pushGuideVerified).
 const CLOCK_SKEW_MS = 5 * 60_000;
 
-// Adds sentExercises and sentAt to the listed guides this server has sent. A row renamed, moved to another day or
-// modified after the recorded send was changed by something else, so nothing is attached to it.
+// The descriptions this server gives its other guides (guide.json, then manifest.json): the row now holds one of those.
+const OTHER_KIND = /^(Interval session$|\d+ exercises?$|Interval plan for |Gym Coach plan for )/;
+
+// Whether a listed row was renamed, moved to another day or modified after the recorded send, so is no longer what was
+// recorded. A row without modificationTime passes: callers that delete require one themselves.
+function changedSince(row: any, g: SentGuide): boolean {
+  if (typeof row.name === "string" && row.name !== g.title) return true;
+  if (typeof row.localDate === "string" && row.localDate !== g.date) return true;
+  if (typeof row.description === "string" && OTHER_KIND.test(row.description)) return true;
+  return typeof row.modificationTime === "number" && row.modificationTime > Date.parse(g.sentAt) + CLOCK_SKEW_MS;
+}
+
+// Why a listed guide is not clearly the strength guide this server sent for `date` (so replaceDate must not touch it);
+// null when it is.
+export function strengthRecordProblem(file: SentGuidesFile | null, row: any, date: string): string | null {
+  const g = latest((file?.guides ?? []).filter((x) => x.id === String(row.id)));
+  if (!g) return "not recorded by this server as a strength guide (a run, interval or workout guide, or sent from elsewhere)";
+  if (g.date !== date) return `last recorded for another date (${g.date})`;
+  if (typeof row.modificationTime !== "number") return "the list gives no modification time, so it cannot be checked against the record";
+  return changedSince(row, g) ? "changed since this server recorded sending it" : null;
+}
+
+// Adds sentExercises and sentAt to the listed guides this server has sent, unless the row changed since.
 export async function annotateGuideList(list: any, store: SentGuideStore): Promise<any> {
   let file: SentGuidesFile | null;
   try {
@@ -119,10 +140,7 @@ export async function annotateGuideList(list: any, store: SentGuideStore): Promi
   for (const row of guideRows(list)) {
     if (row?.id === undefined || row.id === null) continue;
     const g = latest(file.guides.filter((x) => x.id === String(row.id)));
-    if (!g) continue;
-    if (typeof row.name === "string" && row.name !== g.title) continue;
-    if (typeof row.localDate === "string" && row.localDate !== g.date) continue;
-    if (typeof row.modificationTime === "number" && row.modificationTime > Date.parse(g.sentAt) + CLOCK_SKEW_MS) continue;
+    if (!g || changedSince(row, g)) continue;
     row.sentExercises = g.exercises;
     row.sentAt = g.sentAt;
   }
@@ -131,8 +149,34 @@ export async function annotateGuideList(list: any, store: SentGuideStore): Promi
 
 export type ComparisonWithStored = Comparison & { storedPlan?: { used: boolean; sentAt: string | null; note: string } };
 
-// compareWorkout with the plan argument when there is one. Without it, the plan this server sent for that guide and day,
-// if it was sent before the workout started and names every exercise that ran; otherwise the labels alone, with the reason.
+// compare.ts's tolerance between a planned rest and the one on the watch.
+const REST_TOL_S = 2;
+
+// Whether the laps could come from this sent version. The watch runs a guide's steps in order, so the session's
+// exercise i is the version's exercise i, with the same name, text, set count and rest, and a completed session has them all.
+function fits(cmp: Comparison, g: SentGuide): boolean {
+  const perSet = cmp.format === "strength-perSet";
+  if (perSet && g.lapGranularity !== "perSet") return false;
+  if (cmp.restMode !== null && cmp.restMode !== g.restMode) return false;
+  const done = cmp.exercises;
+  if (cmp.complete ? done.length !== g.exercises.length : done.length > g.exercises.length) return false;
+  return done.every((x: ExerciseResult, i) => {
+    const e = g.exercises[i];
+    const full = norm(e.fullName ?? e.name);
+    // with no set recorded the name comes from the prep screen, which may cut it differently
+    const named = norm(x.name) === norm(e.name) || norm(x.name) === full || (x.sets.length === 0 && full.startsWith(norm(x.name)));
+    if (!named || (x.detail !== null && norm(x.detail) !== norm(e.detail))) return false;
+    if (!perSet) return g.lapGranularity === "perExercise" || e.sets === 1; // no set or rest laps to disagree with
+    // The labels give the set count once a rest was recorded, or once the session moved past the exercise (then it is 1).
+    if ((x.rests.length > 0 || i < done.length - 1 || cmp.complete) && x.planned.sets !== null && x.planned.sets !== e.sets) return false;
+    return x.planned.restS === null || (e.restSec !== undefined && Math.abs(e.restSec - x.planned.restS) <= REST_TOL_S);
+  });
+}
+
+const planOf = (g: SentGuide) => g.exercises.map((e) => ({ name: e.fullName ?? e.name, sets: e.sets, ...(e.restSec === undefined ? {} : { restSec: e.restSec }) }));
+
+// compareWorkout with the plan argument when there is one. Without it, the newest version this server sent for that
+// guide and day before the workout started that fits the lap labels; otherwise the labels alone, with the reason.
 export async function compareWithStored(laps: ReturnType<typeof shapeLaps>, date: string, plan: PlanItem[] | undefined, store: SentGuideStore): Promise<ComparisonWithStored> {
   if (plan) return compareWorkout(laps, plan);
   const base = compareWorkout(laps);
@@ -152,9 +196,11 @@ export async function compareWithStored(laps: ReturnType<typeof shapeLaps>, date
   if (matches.length === 0) return unused(`no stored plan for this guide on ${date || "this day"} (only strength guides sent by this server are recorded).`);
   const start = laps.startTime;
   if (start === null) return unused("the workout has no start time to check it against.");
-  const sent = latest(matches.filter((g) => Date.parse(g.sentAt) <= start));
-  if (!sent) return unused("it was sent after the workout started, so it may not be what ran.");
-  const cmp = compareWorkout(laps, sent.exercises.map((e) => ({ name: e.fullName ?? e.name, sets: e.sets, ...(e.restSec === undefined ? {} : { restSec: e.restSec }) })));
-  if (cmp.deviations.some((d) => d.code === "extra-exercise")) return unused("it does not match the session: an exercise that ran is not in it.");
-  return { ...cmp, storedPlan: { used: true, sentAt: sent.sentAt, note: "No plan was given: checked against the guide this server sent." } };
+  const before = matches.filter((g) => Date.parse(g.sentAt) <= start).sort((a, b) => Date.parse(b.sentAt) - Date.parse(a.sentAt));
+  if (before.length === 0) return unused("it was sent after the workout started, so it may not be what ran.");
+  const fitting = before.filter((g) => fits(base, g));
+  const sent = fitting[0];
+  if (!sent) return unused("what was sent before the workout does not match the lap labels (exercises, order, sets or rest differ in every version).");
+  if (new Set(fitting.map((g) => JSON.stringify(planOf(g)))).size > 1) return unused("more than one version sent before the workout fits these laps and they differ, so which one ran cannot be told.");
+  return { ...compareWorkout(laps, planOf(sent)), storedPlan: { used: true, sentAt: sent.sentAt, note: "No plan was given: checked against the version this server sent that fits the lap labels." } };
 }

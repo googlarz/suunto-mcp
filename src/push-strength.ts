@@ -1,11 +1,11 @@
 // push_strength_guide: build, push, optionally replace the date's other guides, record what was sent, and return the
-// session as text. Deleting is the careful part: only after a verified push, and only guides this app owns whose
-// localDate is exactly the one date.
-import { guideRows, type SuuntoClient } from "./api.js";
+// session as text. Replacing is the careful part: it touches only strength guides this server recorded sending for the
+// one date, owned by this app and unchanged, and deletes only once the list shows the new content.
+import { envMs, guideRows, sleepMs, type SuuntoClient } from "./api.js";
 import { buildStrengthGuideZip, strengthSentExercises, type StrengthPlan } from "./guide-zip.js";
 import { serialQueue } from "./local-store.js";
 import { isValidCalendarDate } from "./schema-validate.js";
-import { recordSentGuide, type SentGuideStore } from "./sent-guides.js";
+import { recordSentGuide, strengthRecordProblem, type SentGuidesFile, type SentGuideStore } from "./sent-guides.js";
 
 export type GuideClient = Pick<SuuntoClient, "listGuides" | "pushGuideVerified" | "deleteGuide">;
 
@@ -19,9 +19,9 @@ export interface LeftAlone extends GuideRef {
 
 const ref = (row: any): GuideRef => ({ id: row?.id === undefined || row.id === null ? null : String(row.id), name: typeof row?.name === "string" ? row.name : null });
 
-// `own`: this app's guides dated exactly `date`, newest first. `leftAlone`: guides that may concern the date but are not
-// clearly this app's guide of that one day.
-export function guidesOfDate(rows: any[], appName: string, date: string): { own: (GuideRef & { id: string })[]; leftAlone: LeftAlone[] } {
+// `own`: this app's guides dated exactly `date` that `problem` passes, newest first. `leftAlone`: guides that may concern
+// the date but may not be replaced.
+export function guidesOfDate(rows: any[], appName: string, date: string, problem: (row: any) => string | null): { own: (GuideRef & { id: string })[]; leftAlone: LeftAlone[] } {
   const own: { row: any; ref: GuideRef & { id: string } }[] = [];
   const leftAlone: LeftAlone[] = [];
   for (const row of rows) {
@@ -32,7 +32,11 @@ export function guidesOfDate(rows: any[], appName: string, date: string): { own:
       const r = ref(row);
       if (!mine) leave("owned by another app, or no owner given");
       else if (r.id === null) leave("the list gives no id");
-      else own.push({ row, ref: r as GuideRef & { id: string } });
+      else {
+        const why = problem(row);
+        if (why === null) own.push({ row, ref: r as GuideRef & { id: string } });
+        else leave(why);
+      }
     } else if (typeof localDate === "string" && isValidCalendarDate(localDate)) {
       continue; // clearly another day
     } else if (localDate === undefined || localDate === null || localDate === "") {
@@ -66,6 +70,34 @@ export interface PushStrengthDeps {
   now?: Date;
 }
 
+const rowOf = (rows: any[], id: unknown) => rows.find((r) => String(r?.id) === String(id));
+
+// Whether a list read after the push shows what was just sent. The push's own check accepts any recent modification, so
+// a guide changed minutes earlier passes it on a list that lags: an existing guide must also have a later time.
+function showsNewContent(after: any[], before: any[], id: string, appName: string, plan: StrengthPlan): boolean {
+  const now = rowOf(after, id);
+  if (!now || now.owner !== appName || now.localDate !== plan.date || now.name !== plan.title) return false;
+  const was = rowOf(before, id);
+  return !was || (typeof was.modificationTime === "number" && now.modificationTime > was.modificationTime);
+}
+
+// The list once it shows the new guide (it may lag: up to 3 looks), or why nothing may be deleted.
+async function listAfterPush(client: GuideClient, before: any[], id: unknown, appName: string, plan: StrengthPlan): Promise<{ rows: any[] } | { why: string }> {
+  let why = "the push answered with no guide id to look for";
+  if (id === undefined || id === null) return { why };
+  for (let look = 0; look < 3; look++) {
+    if (look > 0) await sleepMs(envMs("SUUNTO_WRITE_GAP_MS", 2000));
+    try {
+      const rows = guideRows(await client.listGuides());
+      if (showsNewContent(rows, before, String(id), appName, plan)) return { rows };
+      why = "the guide list does not show the new content";
+    } catch (err: any) {
+      why = `the guide list could not be read again: ${err?.message ?? err}`;
+    }
+  }
+  return { why };
+}
+
 // One replace at a time, list to last delete: two at once could delete the guide the other had just written.
 const replacing = serialQueue();
 
@@ -94,21 +126,38 @@ export async function pushStrengthGuide(args: Record<string, any>, deps: PushStr
     } catch (err: any) {
       throw new Error(`Could not read the guide list, so nothing was pushed or deleted: ${err?.message ?? err}`);
     }
-    const { own, leftAlone } = guidesOfDate(rows, deps.appName, plan.date);
+    let record: SentGuidesFile | null = null;
+    let unreadable: string | null = null;
+    try {
+      record = await deps.store.load();
+    } catch (err: any) {
+      unreadable = `the record of sent guides cannot be read: ${err?.message ?? err}`;
+    }
+    const { own, leftAlone } = guidesOfDate(rows, deps.appName, plan.date, (row) => unreadable ?? strengthRecordProblem(record, row, plan.date));
     const target: string | undefined = args.guideId ?? own[0]?.id;
     const { data, check, result } = await push(target); // throws when the push failed: nothing has been deleted
     const keep = new Set([target, data?.id].filter((x) => x !== undefined && x !== null).map(String));
     const replaced: GuideRef[] = [];
-    for (const g of own.filter((o) => !keep.has(o.id))) {
-      if (!check.verified) {
-        leftAlone.push({ ...g, reason: "not deleted: the new push was not verified" });
-        continue;
-      }
-      try {
-        await deps.client.deleteGuide(g.id);
-        replaced.push(g);
-      } catch (err: any) {
-        leftAlone.push({ ...g, reason: `delete failed: ${err?.message ?? err}` });
+    const others = own.filter((o) => !keep.has(o.id));
+    if (others.length > 0) {
+      const after = check.verified ? await listAfterPush(deps.client, rows, data?.id ?? target, deps.appName, plan) : { why: "the new push was not verified" };
+      for (const g of others) {
+        if ("why" in after) {
+          leftAlone.push({ ...g, reason: `not deleted: ${after.why}` });
+          continue;
+        }
+        const was = rowOf(rows, g.id);
+        const now = rowOf(after.rows, g.id);
+        if (!now || ["owner", "localDate", "modificationTime"].some((k) => now[k] !== was[k])) {
+          leftAlone.push({ ...g, reason: now ? "not deleted: changed while the new guide was being pushed" : "not deleted: no longer in the guide list" });
+          continue;
+        }
+        try {
+          await deps.client.deleteGuide(g.id);
+          replaced.push(g);
+        } catch (err: any) {
+          leftAlone.push({ ...g, reason: `delete failed: ${err?.message ?? err}` });
+        }
       }
     }
     const overwritten = target === undefined ? null : { id: target, name: ref(rows.find((r) => String(r?.id) === target)).name };

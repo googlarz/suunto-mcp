@@ -28,10 +28,13 @@ async function withDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {
   }
 }
 
+// A countdown rest lasts its target; a stopwatch rest names it in its text ("90s target").
+const restSeconds = (s: any): number => s.fields.find((f: any) => f.type === "stepDurationCountdown")?.value ?? parseInt(s.fields.find((f: any) => f.type === "text").value, 10);
+
 // The laps a watch records for the guide: each step's text is the lap label. `steps` cuts the session short.
 function workout(plan: StrengthPlan, o: { guide?: { id: string; name: string } | null; start?: number; steps?: number } = {}) {
   const steps = buildStrengthGuideJson(plan, "app").steps.slice(0, o.steps) as any[];
-  const markers = steps.map((s, i) => ({ startTime: (o.start ?? START) + i * 60_000, totals: { duration: s.title.endsWith("REST") ? s.fields.find((f: any) => f.type === "stepDurationCountdown").value : 30, hr: { avg: 100, max: 120, min: 90 }, intervalNotes: s.fields.find((f: any) => f.type === "text").value } }));
+  const markers = steps.map((s, i) => ({ startTime: (o.start ?? START) + i * 60_000, totals: { duration: s.title.endsWith("REST") ? restSeconds(s) : 30, hr: { avg: 100, max: 120, min: 90 }, intervalNotes: s.fields.find((f: any) => f.type === "text").value } }));
   const guide = o.guide === undefined ? { id: "g1", name: plan.title } : o.guide;
   return {
     payload: {
@@ -179,6 +182,50 @@ test("compare: why a stored plan was not used", async () => {
     assert.match(out.storedPlan.note, pattern, label);
     assert.deepEqual(out.deviations.filter((d: any) => d.basis === "plan"), [], label);
   }
+});
+
+const ex = (sets: number, restSec: number, detail = "60kg 2x8", name = "Bench Press") => ({ name, detail, sets, restSec });
+const ROW = ex(2, 60, "40kg 2x8", "Row");
+const version = (...exercises: StrengthPlan["exercises"]): StrengthPlan => ({ ...PLAN, exercises });
+async function history(...plans: StrengthPlan[]) {
+  const store = memorySentGuideStore();
+  for (const [i, p] of plans.entries()) await stored(p, "g1", `2026-12-01T0${i + 1}:00:00.000Z`, store);
+  return store;
+}
+const planDeviations = (out: any) => out.deviations.filter((d: any) => d.basis === "plan");
+
+test("compare: the watch ran an earlier version: that one is used, not the newest", async () => {
+  const ran = version(ex(3, 90), ROW);
+  const others: [string, StrengthPlan][] = [
+    ["sets", version(ex(2, 90), ROW)],
+    ["rest", version(ex(3, 60), ROW)],
+    ["load", version(ex(3, 90, "62.5kg 3x8"), ROW)],
+    ["order", version(ROW, ex(3, 90))],
+    ["added exercise", version(ex(3, 90), ROW, ex(2, 60, "BW 2x10", "Dip"))],
+    ["dropped exercise", version(ex(3, 90))],
+    ["per exercise", { ...ran, lapGranularity: "perExercise" }],
+  ];
+  for (const restMode of ["countdown", "stopwatch"] as const) {
+    for (const [label, newer] of others) {
+      const out: any = await compare(workout({ ...ran, restMode }), await history({ ...ran, restMode }, { ...newer, restMode }));
+      assert.deepEqual([out.storedPlan.used, out.storedPlan.sentAt], [true, "2026-12-01T01:00:00.000Z"], `${restMode}: ${label}`);
+      assert.deepEqual(planDeviations(out), [], `${restMode}: ${label}`);
+      const only: any = await compare(workout({ ...ran, restMode }), await history({ ...newer, restMode }));
+      assert.equal(only.storedPlan.used, false, `${restMode}: ${label} alone`);
+      assert.match(only.storedPlan.note, /does not match/);
+      assert.deepEqual(planDeviations(only), [], `${restMode}: ${label} alone`);
+    }
+  }
+});
+
+test("compare: a session cut short that two differing versions fit is not checked against either", async () => {
+  const ran = version(ex(2, 90), ROW);
+  const longer = version(ex(2, 90), ROW, ex(2, 60, "BW 2x10", "Dip"));
+  const out: any = await compare(workout(ran, { steps: 4 }), await history(ran, longer));
+  assert.equal(out.storedPlan.used, false);
+  assert.match(out.storedPlan.note, /more than one/);
+  const same: any = await compare(workout(ran, { steps: 4 }), await history(ran, ran));
+  assert.deepEqual([same.storedPlan.used, same.storedPlan.sentAt], [true, "2026-12-01T02:00:00.000Z"], "identical versions are one plan");
 });
 
 test("draft_session_log uses the stored plan when no plan is given and says so", async () => {

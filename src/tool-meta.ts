@@ -127,4 +127,6 @@ export const CORE_TOOLS: ReadonlySet<string> = new Set([
   "get_exercise_history", "get_training_load", "get_baselines", "list_recovery",
   "list_guides", "delete_guide", "push_strength_guide", "push_workout_guide", "push_interval_guide",
   "draft_session_log", "log_session",
+  "set_plan", "get_plan", "propose_next_week", "push_week_plan", "queue_adjustment", "list_approvals", "resolve_approval",
+  "forecast_training_load", "get_daily_activity", "list_sleep", "get_recovery", "get_daily_activity_statistics", "get_workout_fit",
 ]);
