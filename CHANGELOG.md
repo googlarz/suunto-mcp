@@ -10,6 +10,13 @@ Replacing a day's workout on the watch in one call. Additive within the 1.x cont
 - **Record of sent guides** (`~/.suunto-mcp/sent-guides.json`, `SUUNTO_SENT_GUIDES_PATH`), written by `push_strength_guide`, `push_week_plan` and `resolve_approval`; a failed write does not fail the push (`localRecord`, or a note). `list_guides` adds `sentExercises` and `sentAt`; `get_data_overview` lists the file.
 - `compare_workout_to_plan` and `draft_session_log`: without `plan`, they check against the recorded guide when it fits (new key `storedPlan`), so plan deviations can now appear in calls that passed no plan.
 
+
+- **Fixed: a date-only `to` dropped that whole day.** In `list_workouts` (and the `list-workouts` CLI command) `to: "2026-11-30"` meant UTC midnight at the start of the 30th. A date alone in `from` / `to` / `since` / `until` now means that whole day in each workout's local date. Full timestamps behave as before.
+- **`list_workouts` items gain `sport` and `localStartTime`.** Names come from Suunto's published activity ID list; an unknown id gets no `sport`.
+- **New optional `compact` input** of `list_workouts` for short items; the default keeps every field.
+- **New opt-in `SUUNTO_CORE_TOOLS=1`**: `tools/list` returns 18 core tools; all others stay callable by name.
+- **Warnings for probable misuse.** Unknown parameters are still accepted, and now named (with a suggestion) in an extra `Warning:` text block after the result. A start after the end in `list_workouts` or `get_daily_activity_statistics` is warned about the same way.
+
 ## 1.3.1
 Released 2026-11-23. A patch release: smaller tool descriptions and a shorter README. No behaviour change, and the 1.x contract is untouched (names, input schemas, annotations and output fields are the same; the contract fixtures did not change).
 

@@ -2826,7 +2826,9 @@
             "workoutAvgHR": "number",
             "workoutMaxHR": "number"
           },
+          "localStartTime": "string",
           "recoveryTime": "number",
+          "sport": "string",
           "startTime": "number",
           "stopTime": "number",
           "timeOffsetInMinutes": "number",

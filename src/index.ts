@@ -32,7 +32,9 @@ import { PROMPTS, getPrompt } from "./prompts.js";
 import { buildGuideZip, buildIntervalGuideZip } from "./guide-zip.js";
 import { generateDigest } from "./daily-digest.js";
 import { validateAgainstSchema } from "./schema-validate.js";
-import { TOOL_META } from "./tool-meta.js";
+import { TOOL_META, CORE_TOOLS } from "./tool-meta.js";
+import { workoutWindow, shapeWorkoutList } from "./workout-list.js";
+import { argumentWarnings } from "./misuse.js";
 import { LAP_EXTENSIONS, shapeLaps } from "./laps.js";
 import { buildRestProfile } from "./rest-profile.js";
 import { buildSnapshot, buildSnapshotRange } from "./snapshot.js";
@@ -143,7 +145,7 @@ const toolDefs = [
   {
     name: "list_workouts",
     description:
-      "Recent Suunto workouts, newest first (auto-paginated up to limit). Per item: workoutKey, activityId (numeric, no sport name; get_workout_fit has session.sport), startTime (epoch ms), totalTime (s), distance/ascent/descent (m), energyConsumption (kcal), hrdata {avg, max} (max is the account's overall max HR; hrdata.workoutMaxHR is this workout's), summary/intensity extensions. Laps: get_workout_laps.",
+      "Recent Suunto workouts, newest first (auto-paginated up to limit). Per item: workoutKey, activityId, sport (name from Suunto's activity list; absent for an unknown id), startTime (epoch ms), localStartTime (ISO 8601 with the workout's offset), totalTime (s), distance/ascent/descent (m), energyConsumption (kcal), hrdata {avg, max} (max is the account's overall max HR; hrdata.workoutMaxHR is this workout's), summary/intensity extensions. Laps: get_workout_laps.",
     inputSchema: {
       type: "object",
       properties: {
@@ -151,7 +153,7 @@ const toolDefs = [
           type: "string",
           format: "date-time",
           examples: ["2026-04-01T00:00:00Z"],
-          description: "ISO 8601 lower bound on startTime (inclusive). Same as `from` (preferred); both given and different is an error.",
+          description: "ISO 8601 lower bound on startTime (inclusive); a date alone (YYYY-MM-DD) includes that whole local day. Same as `from` (preferred); both given and different is an error.",
         },
         from: {
           type: "string",
@@ -163,7 +165,7 @@ const toolDefs = [
           type: "string",
           format: "date-time",
           examples: ["2026-04-30T23:59:59Z"],
-          description: "ISO 8601 upper bound on startTime (inclusive). Same as `to` (preferred); both given and different is an error.",
+          description: "ISO 8601 upper bound on startTime (inclusive); a date alone (YYYY-MM-DD) includes that whole local day. Same as `to` (preferred); both given and different is an error.",
         },
         to: {
           type: "string",
@@ -177,6 +179,11 @@ const toolDefs = [
           maximum: 1000,
           default: 25,
           description: "1-1000 (default 25).",
+        },
+        compact: {
+          type: "boolean",
+          default: false,
+          description: "Short items: keys, sport, times, totals, hrdata {avg, workoutMaxHR} and tss; no extensions.",
         },
       },
     },
@@ -1506,13 +1513,32 @@ const tools = [...toolDefs, ...specTools].map((t) => {
 // only wastes tokens and invites failed calls.
 const LEGACY_TOOLS = new Set(["get_workout_samples", "export_workout_gpx", "list_subscriptions"]);
 const legacyEnabled = process.env.SUUNTO_ENABLE_LEGACY_TOOLS === "1";
+// Opt-in shorter tools/list for clients that struggle with many tools; calls are not restricted.
+const coreOnly = process.env.SUUNTO_CORE_TOOLS === "1";
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
-  tools: legacyEnabled ? tools : tools.filter((t) => !LEGACY_TOOLS.has(t.name)),
+  tools: tools.filter((t) => (legacyEnabled || !LEGACY_TOOLS.has(t.name)) && (!coreOnly || CORE_TOOLS.has(t.name))),
 }));
 
+// Warnings go in extra text blocks after the result, so the first block stays the same parseable output.
 server.setRequestHandler(CallToolRequestSchema, async (req) => {
   const { name, arguments: args = {} } = req.params;
+  const result = await callTool(name, args);
+  const tool = tools.find((t) => t.name === name);
+  const warnings = tool ? [...argumentWarnings(tool.inputSchema, args), ...rangeWarnings(name, args)] : [];
+  return { ...result, content: [...result.content, ...warnings.map((w) => ({ type: "text", text: `Warning: ${w}` }))] };
+});
+
+// Reversed ranges these two tools answer with an empty list or Suunto's own reply (the other range tools refuse them).
+function rangeWarnings(name: string, a: Record<string, unknown>): string[] {
+  if (name !== "list_workouts" && name !== "get_daily_activity_statistics") return [];
+  const from = a.from ?? a.since ?? a.startdate;
+  const to = a.to ?? a.until ?? a.enddate;
+  if (typeof from !== "string" || typeof to !== "string" || !workoutWindow(from, to).reversed) return [];
+  return [`the start of the range (${JSON.stringify(from)}) is after its end (${JSON.stringify(to)}), so an empty result does not mean there is no data. Swap them.`];
+}
+
+async function callTool(name: string, args: Record<string, unknown>) {
   const a = args as Record<string, any>;
 
   try {
@@ -1540,14 +1566,14 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       case "list_workouts": {
         const sinceRaw = aliased(a, "from", "since") as string | undefined;
         const untilRaw = aliased(a, "to", "until") as string | undefined;
-        const since = sinceRaw ? Date.parse(sinceRaw) : undefined;
-        const until = untilRaw ? Date.parse(untilRaw) : undefined;
+        const { since, until, keep } = workoutWindow(sinceRaw, untilRaw);
         const data = await suunto.listWorkouts({
           since,
           until,
+          keep,
           limit: a.limit ?? 25,
         });
-        return text(JSON.stringify(data));
+        return text(JSON.stringify(shapeWorkoutList(data, a.compact)));
       }
       case "get_workout": {
         const data = await suunto.getWorkout(a.workoutKey);
@@ -1838,7 +1864,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
   } catch (err: any) {
     return text(`Error: ${err.message ?? String(err)}`, true);
   }
-});
+}
 
 // Every tool result passes through here, so this is the one place demo mode marks
 // its output (errors stay as they are: they carry no data).
