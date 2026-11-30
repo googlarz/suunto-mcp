@@ -167,7 +167,7 @@ Claude picks the right tool automatically — you don't need to know these. For 
 
 | Tool | What it does |
 |------|-------------|
-| `list_workouts` | Recent workouts, filtered by date |
+| `list_workouts` | Recent workouts with sport name and local start time, filtered by date (a date alone includes that whole day); `compact: true` for short items |
 | `get_workout` | Summary numbers for one workout (no laps — use `get_workout_laps`) |
 | `get_daily_snapshot` | One call for a whole day: last night's sleep (main sleep, naps), the day's lowest and highest recovery balance (and the value on waking and at bedtime), steps, energy and workouts. Pass `to` for up to 14 days in one request |
 | `get_baselines` | Your own recent norms: median and the middle-half band (p25-p75) of the last 14-90 days (default 28, ending the day before `date`) for sleep duration, sleep score, HRV, recovery on waking, the day's lowest recovery and steps, plus where `date` sits in it (`below` / `within` / `above`). Quantiles use linear interpolation between order statistics; a band needs 7 days with a value. A missing day is never counted as 0. Not a medical reference. Read-only |

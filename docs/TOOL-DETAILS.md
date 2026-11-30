@@ -4,7 +4,13 @@ Release 1.3.1 shortened the descriptions that `tools/list` sends to the model. T
 
 ## list_workouts
 
-Returns the user's recent Suunto workouts ordered newest-first (Workout API v3). Each item: workoutKey (string id), activityId (numeric activity code — there is no separate plain-language 'sport' field; use get_workout_fit for the parsed FIT file's session.sport if a sport name is needed), startTime (epoch ms), totalTime (s), totalDistance (m), totalAscent (m), totalDescent (m), energyConsumption (kilocalories, not 'totalCalories'), hrdata: { avg, max } (workout heart rate — hrdata.max is the account's overall max HR, use hrdata.workoutMaxHR for this specific workout's peak). Auto-paginates with offset-based pagination until limit is reached or no more workouts exist. Each item also embeds SummaryExtension (including apps[]: the SuuntoPlus guide that ran, if any) and IntensityExtension (HR-zone times). Use get_workout_laps for the lap table of a single workout. Read-only.
+Returns the user's recent Suunto workouts ordered newest-first (Workout API v3). Each item: workoutKey (string id), activityId (numeric activity code), sport (its name in Suunto's [activity ID list](https://aspartnercontent.blob.core.windows.net/apizone/docs/Activities.pdf), linked from https://apizone.suunto.com/fit-description; absent for an id the list does not have), startTime (epoch ms), localStartTime (ISO 8601 in the workout's own UTC offset; absent without timeOffsetInMinutes), totalTime (s), totalDistance (m), totalAscent (m), totalDescent (m), energyConsumption (kilocalories, not 'totalCalories'), hrdata: { avg, max } (workout heart rate — hrdata.max is the account's overall max HR, use hrdata.workoutMaxHR for this specific workout's peak). Auto-paginates with offset-based pagination until limit is reached or no more workouts exist. Each item also embeds SummaryExtension (including apps[]: the SuuntoPlus guide that ran, if any) and IntensityExtension (HR-zone times). Use get_workout_laps for the lap table of a single workout. Read-only.
+
+Ranges: `from` / `to` (or `since` / `until`) take a full timestamp or a date. A date alone means that whole day in each workout's local date, so `to: "2026-11-30"` includes the evening of the 30th. A start after the end returns an empty list with a warning.
+
+`compact: true` returns only workoutKey, activityId, sport, startTime, localStartTime, totalTime, totalDistance, totalAscent, totalDescent, energyConsumption, hrdata { avg, workoutMaxHR } and tss.
+
+Warnings (all tools): a parameter the tool does not have is ignored, and an extra text block starting `Warning:` after the result names it. The result's first block is unchanged.
 
 ## get_workout
 

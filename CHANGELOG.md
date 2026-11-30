@@ -2,6 +2,14 @@
 
 Versions on npm: 0.14.1, 0.14.4, 0.15.1 and later. The tags v0.14.0, v0.14.2, v0.14.3, v0.14.5 and v0.15.0 exist on GitHub but were never published to npm. Pre-0.15.1 notes are in the GitHub Releases.
 
+## Unreleased
+
+- **Fixed: a date-only `to` dropped that whole day.** In `list_workouts` (and the `list-workouts` CLI command) `to: "2026-11-30"` meant UTC midnight at the start of the 30th. A date alone in `from` / `to` / `since` / `until` now means that whole day in each workout's local date. Full timestamps behave as before.
+- **`list_workouts` items gain `sport` and `localStartTime`.** Names come from Suunto's published activity ID list; an unknown id gets no `sport`.
+- **New optional `compact` input** of `list_workouts` for short items; the default keeps every field.
+- **New opt-in `SUUNTO_CORE_TOOLS=1`**: `tools/list` returns 18 core tools; all others stay callable by name.
+- **Warnings for probable misuse.** Unknown parameters are still accepted, and now named (with a suggestion) in an extra `Warning:` text block after the result. A start after the end in `list_workouts` or `get_daily_activity_statistics` is warned about the same way.
+
 ## 1.3.1
 Released 2026-11-23. A patch release: smaller tool descriptions and a shorter README. No behaviour change, and the 1.x contract is untouched (names, input schemas, annotations and output fields are the same; the contract fixtures did not change).
 

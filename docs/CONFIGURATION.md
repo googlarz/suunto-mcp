@@ -27,11 +27,16 @@ Set these in the `env` block of your Claude config (or in `.env` for terminal co
 | `SUUNTO_IMPORT_DIR` | no | Folder of the `import_workouts` store (the imported files and their records); default `~/.suunto-mcp/imported/` |
 | `SUUNTO_REPORTS_DIR` | no | Folder where `get_weekly_report` with `save: true` writes `week-<Monday>.md`; default `~/.suunto-mcp/reports/` |
 | `SUUNTO_ENABLE_LEGACY_TOOLS` | no | `1` lists the three hidden tools (`get_workout_samples`, `export_workout_gpx`, `list_subscriptions`) that Suunto's servers no longer answer |
+| `SUUNTO_CORE_TOOLS` | no | `1` makes `tools/list` return only the 18 [core tools](#core-tools); every other tool can still be called by name |
 | `SUUNTO_DAILY_PREFIX` | no | Path prefix of the 24/7 (sleep, recovery, daily activity) endpoints; default `/247samples`. Only change it if your apizone entitlement uses another one |
 | `SUUNTO_HEALTH_EXPORT_STATE_PATH` | no | State file of `sync-to-health-skill` (which days were already copied); default `~/.suunto-mcp/health-export-state.json` |
 | `SUUNTO_WRITE_GAP_MS`, `SUUNTO_ROUTE_IMPORT_GAP_MS`, `SUUNTO_ROUTE_VERIFY_DELAY_MS`, `SUUNTO_UPLOAD_POLL_MS` | no | Pacing of writes to Suunto in milliseconds (all default to 2000 except the route read-back delay, 3000): the pause between guide pushes and workout uploads, between route imports, before a route is read back, and between upload status polls. Leave them alone unless you are testing |
 | `SUUNTO_WEBHOOK_SECRET`, `SUUNTO_WEBHOOK_HOST`, `SUUNTO_WEBHOOK_LOG`, `SUUNTO_WEBHOOK_ALLOW_UNSIGNED`, `PORT` | webhook only | See the Webhooks section |
 
+
+## Core tools
+
+With `SUUNTO_CORE_TOOLS=1` the tool list holds only: `get_daily_snapshot`, `get_catchup`, `list_workouts`, `get_workout`, `get_workout_laps`, `get_workout_rest_profile`, `compare_workout_to_plan`, `get_exercise_history`, `get_training_load`, `get_baselines`, `list_recovery`, `list_guides`, `delete_guide`, `push_strength_guide`, `push_workout_guide`, `push_interval_guide`, `draft_session_log`, `log_session`. Nothing is disabled: a call to any other tool by name works as usual, but a client that only offers listed tools to the model will not use them. Unset (the default) lists every tool.
 
 ## Local files
 

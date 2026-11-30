@@ -223,7 +223,8 @@ export class SuuntoClient {
 
   // ---------- Workouts (v3) ----------
 
-  async listWorkouts(opts: { since?: number; until?: number; limit?: number } = {}) {
+  // `keep` drops rows before they count toward `limit` (date-only ranges fetch a wider window than they return).
+  async listWorkouts(opts: { since?: number; until?: number; limit?: number; keep?: (workout: any) => boolean } = {}) {
     const limit = opts.limit ?? 25;
     const PAGE = 50;
     const collected: any[] = [];
@@ -231,7 +232,7 @@ export class SuuntoClient {
 
     while (collected.length < limit) {
       const remaining = limit - collected.length;
-      const pageSize = Math.min(PAGE, remaining);
+      const pageSize = opts.keep ? PAGE : Math.min(PAGE, remaining);
       const q = new URLSearchParams({ "filter-by-modification-time": "false" });
       if (opts.since !== undefined) q.set("since", String(opts.since));
       if (opts.until !== undefined) q.set("until", String(opts.until));
@@ -245,7 +246,7 @@ export class SuuntoClient {
 
       for (const w of items) {
         if (collected.length >= limit) break;
-        collected.push(w);
+        if (!opts.keep || opts.keep(w)) collected.push(w);
       }
 
       if (items.length < pageSize) break;

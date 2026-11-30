@@ -1079,6 +1079,10 @@
   "list_workouts": {
     "inputSchema": {
       "properties": {
+        "compact": {
+          "default": false,
+          "type": "boolean"
+        },
         "from": {
           "format": "date-time",
           "type": "string"
