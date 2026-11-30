@@ -118,7 +118,8 @@ globalThis.fetch = async (input, init = {}) => {
     const name = field("name");
     const id = init.method === "PUT" ? path.split("/").pop() : `guide${guideCount++}`;
     guides.set(id, { name, owner: field("owner"), localDate: field("localDate"), modificationTime: Date.now() });
-    return res(process.env.STUB_GUIDE_NO_ID ? { name } : { id, name });
+    if (process.env.STUB_GUIDE_NO_ID) return res({ name });
+    return res(process.env.STUB_GUIDE_NESTED_ID ? { error: null, payload: { id, name } } : { id, name });
   }
   if (/^\/v2\/guides\/files\/[^/]+$/.test(path) && init.method === "DELETE") {
     return guides.delete(path.split("/").pop()) ? res("") : res("not found", 404);

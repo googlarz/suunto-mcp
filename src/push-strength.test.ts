@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { SuuntoClient } from "./api.js";
 import assert from "node:assert/strict";
 import { pushStrengthGuide, type GuideClient } from "./push-strength.js";
 import { buildStrengthGuideJson, buildStrengthGuideZip } from "./guide-zip.js";
@@ -323,4 +324,13 @@ test("resolve_approval hands the approved spec to the push, and a record failure
   assert.deepEqual(seen[0].exercises, PLAN.exercises);
   assert.equal(r.pushed, true);
   assert.ok(r.notes.some((n) => /disk full/.test(n)), r.notes.join(" | "));
+});
+
+test("pushGuideVerified reads the id the live API nests under payload", async () => {
+  const client = Object.create(SuuntoClient.prototype) as any;
+  client.createGuide = async () => ({ error: null, payload: { id: "abc" } });
+  client.listGuides = async () => ({ payload: [{ id: "abc", name: "T", modificationTime: Date.now() }] });
+  const { data, check } = await client.pushGuideVerified(Buffer.from(""), "T");
+  assert.equal(data.id, "abc");
+  assert.equal(check.verified, true);
 });

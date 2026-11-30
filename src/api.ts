@@ -586,8 +586,11 @@ export class SuuntoClient {
   // updated); by name only when there is no id at all.
   async pushGuideVerified(zip: Buffer, name: string, guideId?: string): Promise<{ data: any; check: WriteCheck }> {
     const startedAt = Date.now();
-    const data = await guidePushQueue(() => (guideId ? this.updateGuide(guideId, zip) : this.createGuide(zip)));
-    const id = data?.id ?? guideId;
+    const response = await guidePushQueue(() => (guideId ? this.updateGuide(guideId, zip) : this.createGuide(zip)));
+    // The live API answers { error, payload: { id } } (seen 2026-11-30); callers read data.id.
+    const returned = response?.id ?? response?.payload?.id;
+    const data = returned === undefined ? response : { ...response, id: returned };
+    const id = returned ?? guideId;
     // Weekly plans reuse titles ("UPPER", "FRIDAY"), so an old guide of the same
     // name must not count: the listed row has to have been modified by this push.
     // modificationTime is epoch ms (live list, 2026-10-29); 5 min covers clock skew.
