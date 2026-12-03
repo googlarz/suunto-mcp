@@ -9,11 +9,22 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![suunto-mcp MCP server](https://glama.ai/mcp/servers/googlarz/suunto-mcp/badges/score.svg)](https://glama.ai/mcp/servers/googlarz/suunto-mcp)
 
-**Ask Claude anything about your training.** Suunto MCP connects your Suunto watch data to Claude so you can just talk to your data instead of clicking through dashboards.
+**Your AI coach that puts the workout on your Suunto watch.** Plan a session in chat, send it to the watch as a SuuntoPlus guide, train, then review laps, rest and recovery and adjust the next one.
 
-> *Built by a Suunto user who wanted to ask "how was my last long run?" and get a real answer with numbers — and to feed live training data into a personal AI coach.*
+## Do you only want to ask about your data?
 
-> 🏃 **For regular Suunto users:** Suunto's API docs say access is for commercial partners only — **that's not the full picture.** Private users get access too. It just takes **3–4 weeks** for approval after you apply. Submit, wait, enjoy. Don't let that disclaimer stop you. ✅
+Use [Suunto's own MCP server](https://mcp.suunto.com/mcpguide) instead: you sign in with your Suunto account and you're done. Its guide says it is read-only.
+
+Use this project if you want Claude to also:
+
+- send strength, interval and workout guides to your watch, and replace a day's session
+- keep a plan and a training log, and suggest the next week
+- go through laps and rest set by set, with history per exercise
+- upload routes and workouts, or import files from Garmin, Strava or Apple Watch apps
+
+The price: it is harder to set up. It runs on your computer and needs your own Suunto developer (apizone) access. Suunto's API docs mention commercial partners, but private users can get access too; approval can take 3–4 weeks. Some watch behaviour has not been verified yet, see [Known limits](docs/LIMITS.md).
+
+Not affiliated with Suunto.
 
 ## What you can do
 
