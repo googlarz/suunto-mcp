@@ -2,9 +2,11 @@
 
 Versions on npm: 0.14.1, 0.14.4, 0.15.1 and later. The tags v0.14.0, v0.14.2, v0.14.3, v0.14.5 and v0.15.0 exist on GitHub but were never published to npm. Pre-0.15.1 notes are in the GitHub Releases.
 
-## Unreleased
+## 1.4.1
+Released 2026-12-22. Small fixes; names, schemas and output fields are unchanged.
 
 - **Fixed: rest laps labelled only "N/M REST"** (a guide whose rest step has no "Next:" text) are now `kind: "rest"` in `get_workout_laps` instead of `step`.
+- **Dependencies:** `cross-spawn` 7.0.6 → 7.1.2 (clears the Windows injection advisories reported by `npm audit`), plus routine `@types/node` and `actions/setup-node` bumps.
 
 ## 1.4.0
 Released 2026-11-30. Replacing a day's workout on the watch in one call. Names, schemas and output fields change only additively (new optional inputs, new output keys, one new local file, new environment variables), but one **default behaviour changes**: see `compare_workout_to_plan` and `draft_session_log` below.
