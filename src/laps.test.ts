@@ -114,6 +114,11 @@ test("lapKind: rest, done, step, null — including the older per-exercise rest 
   assert.equal(lapKind("Squat | Next set heavy"), "step", "no colon, not a rest marker");
   assert.equal(lapKind("Done | Session complete"), "step", "'Session complete' must be the whole label's start");
   assert.equal(lapKind("Next: Bench press → 60kg"), "rest");
+  // rest step whose label is only its title
+  assert.equal(lapKind("1/10 REST"), "rest");
+  assert.equal(lapKind("10/10 REST"), "rest");
+  assert.equal(lapKind("Lat Pulldown | 65kg 10-12 +3"), "step");
+  assert.equal(lapKind("1/10 REST day"), "step");
   assert.equal(lapKind("Session complete"), "done");
   assert.equal(lapKind(""), "step", "callers pass null for no label; an empty string is not one");
   assert.equal(lapKind("Bench press | 60kg 3x10"), "step");
