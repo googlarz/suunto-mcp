@@ -34,6 +34,9 @@ export function cleanLabel(raw: unknown): string | null {
 export function lapKind(label: string | null): LapKind | null {
   if (label === null) return null;
   if (/(^|·\s*)Next:/.test(label)) return "rest";
+  // Guides whose rest step has no "Next:" text show only its title ("1/10 REST"); seen on a real
+  // Vertical 2 session on 2.59.26.
+  if (/(^|\|\s*)\d+\/\d+ REST$/.test(label)) return "rest";
   if (/^Session complete/.test(label)) return "done";
   return "step";
 }
